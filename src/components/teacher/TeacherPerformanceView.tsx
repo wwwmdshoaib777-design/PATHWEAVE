@@ -5,8 +5,14 @@ import { pickLocalized } from '../../modules/i18n/translations';
 import { progressService } from '../../modules/progress/progressService';
 
 export const TeacherPerformanceView: React.FC = () => {
-  const { language, messages, studentsRoster, allQuizAttempts, teacherAdaptiveOverview } =
-    usePathweave();
+  const {
+    language,
+    messages,
+    studentsRoster,
+    allQuizAttempts,
+    teacherAdaptiveOverview,
+    openStudentProfile,
+  } = usePathweave();
 
   const liveStudentRows = teacherAdaptiveOverview.studentRows.filter(
     (r) => r.hasLiveAdaptiveData
@@ -153,9 +159,22 @@ export const TeacherPerformanceView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {liveStudentRows.map((row) => (
-                  <tr key={row.studentId} className="hover:bg-slate-50 align-top">
+                  <tr
+                    key={row.studentId}
+                    onClick={() => openStudentProfile(row.studentId)}
+                    className="hover:bg-slate-50 align-top cursor-pointer"
+                  >
                     <td className="px-5 py-3">
-                      <div className="font-medium text-slate-900">{row.studentName}</div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openStudentProfile(row.studentId);
+                        }}
+                        className="text-left font-medium text-teal-800 hover:text-teal-950 hover:underline focus:outline-none focus:underline"
+                      >
+                        {row.studentName}
+                      </button>
                       <div className="text-xs text-slate-500 tabular-nums">
                         Grade {row.grade} · {row.attemptsCount} live attempt(s)
                       </div>
@@ -319,8 +338,23 @@ export const TeacherPerformanceView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {sampleBaselineRows.map((row) => (
-                  <tr key={row.studentId}>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{row.studentName}</td>
+                  <tr
+                    key={row.studentId}
+                    onClick={() => openStudentProfile(row.studentId)}
+                    className="hover:bg-slate-50 cursor-pointer"
+                  >
+                    <td className="px-4 py-2.5 font-medium text-slate-900">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openStudentProfile(row.studentId);
+                        }}
+                        className="text-left font-medium text-teal-800 hover:text-teal-950 hover:underline focus:outline-none focus:underline"
+                      >
+                        {row.studentName}
+                      </button>
+                    </td>
                     <td className="px-4 py-2.5 text-slate-600 tabular-nums">Grade {row.grade}</td>
                     <td className="px-4 py-2.5 font-mono text-slate-700 tabular-nums">
                       {studentsRoster.find((s) => s.id === row.studentId)?.averageScore

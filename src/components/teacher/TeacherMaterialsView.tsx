@@ -436,6 +436,7 @@ export const TeacherMaterialsView: React.FC = () => {
                 <option value={6}>Grade 6</option>
                 <option value={7}>Grade 7</option>
                 <option value={8}>Grade 8</option>
+                <option value={9}>Grade 9</option>
               </select>
             </div>
 

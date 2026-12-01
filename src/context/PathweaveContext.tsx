@@ -87,6 +87,7 @@ interface PathweaveContextValue {
   quizzes: Quiz[];
   allQuestions: StoredQuizQuestion[];
   progressRecords: LessonProgressRecord[];
+  allProgressRecords: LessonProgressRecord[];
   topicProgress: TopicProgressRecord[];
   quizAttempts: QuizAttemptRecord[];
   allQuizAttempts: QuizAttemptRecord[];
@@ -109,6 +110,9 @@ interface PathweaveContextValue {
   pwaInstall: ReturnType<typeof usePWAInstall>;
   setStudentTab: (tab: StudentNavTab) => void;
   setTeacherTab: (tab: TeacherNavTab) => void;
+  selectedTeacherStudentId: string | null;
+  openStudentProfile: (studentId: string) => void;
+  closeStudentProfile: () => void;
   setSelectedSubjectFilter: (filter: SubjectId | 'all') => void;
   openLessonReader: (lessonId: string) => Promise<void>;
   closeLessonReader: () => void;
@@ -146,7 +150,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [offlineTestMode, setOfflineTestModeState] = useState<boolean>(false);
   const [studentProfile, setStudentProfile] = useState<UserProfile | null>(null);
   const [studentTab, setStudentTab] = useState<StudentNavTab>('dashboard');
-  const [teacherTab, setTeacherTab] = useState<TeacherNavTab>('dashboard');
+  const [teacherTab, setTeacherTabState] = useState<TeacherNavTab>('dashboard');
+  const [selectedTeacherStudentId, setSelectedTeacherStudentId] = useState<string | null>(null);
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<SubjectId | 'all'>('all');
   const [activeLessonId, setActiveLessonId] = useState<string | null>(null);
   const [activeQuizId, setActiveQuizId] = useState<string | null>(null);
@@ -157,6 +162,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
   const [allQuestions, setAllQuestions] = useState<StoredQuizQuestion[]>([]);
   const [progressRecords, setProgressRecords] = useState<LessonProgressRecord[]>([]);
+  const [allProgressRecords, setAllProgressRecords] = useState<LessonProgressRecord[]>([]);
   const [topicProgress, setTopicProgress] = useState<TopicProgressRecord[]>([]);
   const [quizAttempts, setQuizAttempts] = useState<QuizAttemptRecord[]>([]);
   const [allQuizAttempts, setAllQuizAttempts] = useState<QuizAttemptRecord[]>([]);
@@ -184,6 +190,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       loadedQuizzes,
       loadedAllQuestions,
       loadedProgress,
+      loadedAllProgress,
       loadedTopicProgress,
       loadedStudentAttempts,
       loadedAllAttempts,
@@ -202,6 +209,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       quizService.getQuizzesFromDb(),
       quizService.getAllQuestionsFromDb(),
       progressService.getStudentLessonProgress(studentId),
+      progressService.getAllLessonProgress(),
       progressService.getTopicProgressForStudent(studentId),
       quizService.getAttemptsForStudent(studentId),
       quizService.getAllAttempts(),
@@ -230,6 +238,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setQuizzes(loadedQuizzes);
     setAllQuestions(loadedAllQuestions);
     setProgressRecords(loadedProgress);
+    setAllProgressRecords(loadedAllProgress);
     setTopicProgress(loadedTopicProgress);
     setQuizAttempts(loadedStudentAttempts);
     setAllQuizAttempts(loadedAllAttempts);
@@ -293,11 +302,26 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [allQuestions, allQuizAttempts, studentsRoster]
   );
 
+  const setTeacherTab = useCallback((tab: TeacherNavTab) => {
+    setTeacherTabState(tab);
+    setSelectedTeacherStudentId(null);
+  }, []);
+
+  const openStudentProfile = useCallback((studentId: string) => {
+    setSelectedTeacherStudentId(studentId);
+    setTeacherTabState('students');
+  }, []);
+
+  const closeStudentProfile = useCallback(() => {
+    setSelectedTeacherStudentId(null);
+  }, []);
+
   const switchRole = useCallback(async (nextRole: UserRole) => {
     setRole(nextRole);
     setActiveLessonId(null);
     setActiveQuizId(null);
     setActiveAdaptiveQuiz(null);
+    setSelectedTeacherStudentId(null);
     await roleService.saveRolePreference(nextRole);
   }, []);
 
@@ -533,6 +557,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const removeLocalStudent = useCallback(
     async (studentId: string) => {
       await roleService.deleteLocalStudent(studentId);
+      setSelectedTeacherStudentId((prev) => (prev === studentId ? null : prev));
       await refreshData(studentProfileId);
     },
     [refreshData, studentProfileId]
@@ -755,6 +780,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         quizzes,
         allQuestions,
         progressRecords,
+        allProgressRecords,
         topicProgress,
         quizAttempts,
         allQuizAttempts,
@@ -777,6 +803,9 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         pwaInstall,
         setStudentTab,
         setTeacherTab,
+        selectedTeacherStudentId,
+        openStudentProfile,
+        closeStudentProfile,
         setSelectedSubjectFilter,
         openLessonReader,
         closeLessonReader,

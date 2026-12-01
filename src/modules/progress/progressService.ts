@@ -32,6 +32,11 @@ class ProgressService {
     return all.filter((p) => p.studentId === studentId);
   }
 
+  async getAllLessonProgress(): Promise<LessonProgressRecord[]> {
+    const adapter = await storageService.getAdapter();
+    return adapter.getAll<LessonProgressRecord>('progress');
+  }
+
   async getTopicProgressForStudent(studentId: string): Promise<TopicProgressRecord[]> {
     const adapter = await storageService.getAdapter();
     const all = await adapter.getAll<TopicProgressRecord>('topicProgress');

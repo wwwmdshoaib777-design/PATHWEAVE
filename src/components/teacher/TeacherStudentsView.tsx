@@ -1,10 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronRight, Plus, Search, Trash2 } from 'lucide-react';
 import { usePathweave } from '../../context/PathweaveContext';
 import { LanguageCode } from '../../types/domain';
+import { TeacherStudentProfileView } from './TeacherStudentProfileView';
 
 export const TeacherStudentsView: React.FC = () => {
-  const { messages, studentsRoster, addLocalStudent, removeLocalStudent } = usePathweave();
+  const {
+    messages,
+    studentsRoster,
+    allQuizAttempts,
+    allProgressRecords,
+    selectedTeacherStudentId,
+    openStudentProfile,
+    closeStudentProfile,
+    addLocalStudent,
+    removeLocalStudent,
+  } = usePathweave();
   const [search, setSearch] = useState('');
   const [gradeFilter, setGradeFilter] = useState<number | 'all'>('all');
   const [showAddForm, setShowAddForm] = useState(false);
@@ -14,6 +25,14 @@ export const TeacherStudentsView: React.FC = () => {
   const [preferredLanguage, setPreferredLanguage] = useState<LanguageCode>('kn');
   const [saving, setSaving] = useState(false);
 
+  const selectedStudent = useMemo(
+    () =>
+      selectedTeacherStudentId
+        ? studentsRoster.find((s) => s.id === selectedTeacherStudentId) ?? null
+        : null,
+    [selectedTeacherStudentId, studentsRoster]
+  );
+
   const filteredStudents = useMemo(() => {
     const q = search.trim().toLowerCase();
     return studentsRoster.filter((s) => {
@@ -22,6 +41,10 @@ export const TeacherStudentsView: React.FC = () => {
       return s.name.toLowerCase().includes(q);
     });
   }, [gradeFilter, search, studentsRoster]);
+
+  if (selectedStudent) {
+    return <TeacherStudentProfileView student={selectedStudent} onBack={closeStudentProfile} />;
+  }
 
   const handleAddStudent = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,6 +117,7 @@ export const TeacherStudentsView: React.FC = () => {
                 <option value={6}>Grade 6</option>
                 <option value={7}>Grade 7</option>
                 <option value={8}>Grade 8</option>
+                <option value={9}>Grade 9</option>
               </select>
             </div>
             <div>
@@ -150,7 +174,7 @@ export const TeacherStudentsView: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 self-start">
-          {(['all', 6, 7, 8] as const).map((g) => (
+          {(['all', 6, 7, 8, 9] as const).map((g) => (
             <button
               key={String(g)}
               type="button"
@@ -183,42 +207,105 @@ export const TeacherStudentsView: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredStudents.map((student) => (
-                <tr key={student.id} className="hover:bg-slate-50">
-                  <td className="px-5 py-3 font-medium text-slate-900">{student.name}</td>
-                  <td className="px-5 py-3 text-slate-600 tabular-nums">Grade {student.grade}</td>
-                  <td className="px-5 py-3 text-slate-600">
-                    {student.preferredLanguage === 'kn'
-                      ? 'Kannada'
-                      : student.preferredLanguage === 'hi'
-                        ? 'Hindi'
-                        : 'English'}
-                  </td>
-                  <td className="px-5 py-3 font-mono text-slate-700 tabular-nums">
-                    {student.lessonsCompleted}
-                  </td>
-                  <td className="px-5 py-3 font-mono font-semibold text-slate-900 tabular-nums">
-                    {student.averageScore > 0 ? `${student.averageScore}%` : '—'}
-                  </td>
-                  <td className="px-5 py-3 text-xs text-slate-500">
-                    {student.origin === 'sample' ? 'Sample Roster' : 'Local IndexedDB'}
-                  </td>
-                  <td className="px-5 py-3 text-right">
-                    {student.origin === 'local' ? (
+              {filteredStudents.map((student) => {
+                const studentAttempts = allQuizAttempts.filter((a) => a.studentId === student.id);
+                const liveTotalCorrect = studentAttempts.reduce((sum, a) => sum + a.score, 0);
+                const liveTotalQuestions = studentAttempts.reduce(
+                  (sum, a) => sum + a.totalQuestions,
+                  0
+                );
+                const liveAvgScore =
+                  liveTotalQuestions > 0
+                    ? Math.round((liveTotalCorrect / liveTotalQuestions) * 100)
+                    : null;
+
+                const studentProgress = allProgressRecords.filter(
+                  (p) => p.studentId === student.id
+                );
+                const liveCompletedLessons = studentProgress.filter(
+                  (p) => p.status === 'completed'
+                ).length;
+
+                return (
+                  <tr
+                    key={student.id}
+                    onClick={() => openStudentProfile(student.id)}
+                    className="hover:bg-slate-50 cursor-pointer"
+                  >
+                    <td className="px-5 py-3 font-medium text-slate-900">
                       <button
                         type="button"
-                        aria-label={`Delete ${student.name}`}
-                        onClick={() => removeLocalStudent(student.id)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-red-600"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openStudentProfile(student.id);
+                        }}
+                        className="text-left font-medium text-teal-800 hover:text-teal-950 hover:underline focus:outline-none focus:underline"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        {student.name}
                       </button>
-                    ) : (
-                      <span className="text-xs text-slate-400">Read-only</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td className="px-5 py-3 text-slate-600 tabular-nums">Grade {student.grade}</td>
+                    <td className="px-5 py-3 text-slate-600">
+                      {student.preferredLanguage === 'kn'
+                        ? 'Kannada'
+                        : student.preferredLanguage === 'hi'
+                          ? 'Hindi'
+                          : 'English'}
+                    </td>
+                    <td className="px-5 py-3 font-mono text-slate-700 tabular-nums">
+                      {studentProgress.length > 0 ? (
+                        liveCompletedLessons
+                      ) : student.origin === 'sample' && student.lessonsCompleted > 0 ? (
+                        <span className="text-slate-500">{student.lessonsCompleted} (Sample)</span>
+                      ) : (
+                        0
+                      )}
+                    </td>
+                    <td className="px-5 py-3 font-mono font-semibold text-slate-900 tabular-nums">
+                      {liveAvgScore !== null ? (
+                        `${liveAvgScore}%`
+                      ) : student.origin === 'sample' && student.averageScore > 0 ? (
+                        <span className="font-normal text-slate-500">
+                          {student.averageScore}% (Sample)
+                        </span>
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-xs text-slate-500">
+                      {student.origin === 'sample' ? 'Sample Roster' : 'Local IndexedDB'}
+                    </td>
+                    <td className="px-5 py-3 text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openStudentProfile(student.id);
+                          }}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-teal-800 hover:bg-teal-50 whitespace-nowrap"
+                        >
+                          Profile
+                          <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                        </button>
+                        {student.origin === 'local' && (
+                          <button
+                            type="button"
+                            aria-label={`Delete ${student.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeLocalStudent(student.id);
+                            }}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-red-600"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

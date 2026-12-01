@@ -20,6 +20,7 @@ export const TeacherDashboardView: React.FC = () => {
     recentActivity,
     network,
     setTeacherTab,
+    openStudentProfile,
   } = usePathweave();
 
   const liveAdaptiveStudents = teacherAdaptiveOverview.studentRows.filter(
@@ -35,13 +36,14 @@ export const TeacherDashboardView: React.FC = () => {
   const liveClassAverage =
     liveTotalQuestions > 0 ? Math.round((liveTotalCorrect / liveTotalQuestions) * 100) : null;
 
+  const scoredSampleStudents = studentsRoster.filter(
+    (s) => s.origin === 'sample' && s.averageScore > 0
+  );
   const sampleBaselineAverage =
-    studentsRoster.filter((s) => s.origin === 'sample').length > 0
+    scoredSampleStudents.length > 0
       ? Math.round(
-          studentsRoster
-            .filter((s) => s.origin === 'sample')
-            .reduce((sum, s) => sum + s.averageScore, 0) /
-            studentsRoster.filter((s) => s.origin === 'sample').length
+          scoredSampleStudents.reduce((sum, s) => sum + s.averageScore, 0) /
+            scoredSampleStudents.length
         )
       : 0;
 
@@ -171,7 +173,13 @@ export const TeacherDashboardView: React.FC = () => {
               >
                 <div className="min-w-0 space-y-0.5">
                   <div className="text-sm font-medium text-slate-900">
-                    {row.studentName}{' '}
+                    <button
+                      type="button"
+                      onClick={() => openStudentProfile(row.studentId)}
+                      className="text-left font-medium text-teal-800 hover:text-teal-950 hover:underline focus:outline-none focus:underline"
+                    >
+                      {row.studentName}
+                    </button>{' '}
                     <span className="font-normal text-xs text-slate-500 tabular-nums">
                       · Grade {row.grade} · {row.attemptsCount} attempt(s)
                     </span>
@@ -263,9 +271,14 @@ export const TeacherDashboardView: React.FC = () => {
 
           <div className="divide-y divide-slate-100">
             {liveAdaptiveStudents.map((row) => (
-              <div key={row.studentId} className="py-3 flex items-center justify-between gap-3">
+              <button
+                key={row.studentId}
+                type="button"
+                onClick={() => openStudentProfile(row.studentId)}
+                className="w-full py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 rounded-md px-1 -mx-1 transition-colors"
+              >
                 <div className="min-w-0">
-                  <div className="truncate text-sm font-medium text-slate-900">
+                  <div className="truncate text-sm font-medium text-teal-800">
                     {row.studentName}
                   </div>
                   <div className="text-xs text-teal-800 tabular-nums">
@@ -273,33 +286,38 @@ export const TeacherDashboardView: React.FC = () => {
                     {row.latestAccuracyPercent}%
                   </div>
                 </div>
-                <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                <div className="font-mono text-sm font-semibold text-slate-900 tabular-nums shrink-0">
                   {row.cumulativeAccuracyPercent}% cum
                 </div>
-              </div>
+              </button>
             ))}
 
             {sampleBaselineStudents
-              .slice(0, Math.max(0, 5 - liveAdaptiveStudents.length))
+              .slice(0, Math.max(0, 6 - liveAdaptiveStudents.length))
               .map((row) => {
                 const rosterEntry = studentsRoster.find((s) => s.id === row.studentId);
                 return (
-                  <div key={row.studentId} className="py-3 flex items-center justify-between gap-3">
+                  <button
+                    key={row.studentId}
+                    type="button"
+                    onClick={() => openStudentProfile(row.studentId)}
+                    className="w-full py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 rounded-md px-1 -mx-1 transition-colors"
+                  >
                     <div className="min-w-0">
-                      <div className="truncate text-sm font-medium text-slate-900">
+                      <div className="truncate text-sm font-medium text-teal-800">
                         {row.studentName}
                       </div>
                       <div className="text-xs text-slate-500 tabular-nums">
-                        Sample baseline · Grade {row.grade} · {rosterEntry?.lessonsCompleted ?? 0}{' '}
-                        lessons
+                        {row.origin === 'local' ? 'Local student' : 'Sample baseline'} · Grade{' '}
+                        {row.grade} · {rosterEntry?.lessonsCompleted ?? 0} lessons
                       </div>
                     </div>
-                    <div className="font-mono text-sm font-semibold text-slate-600 tabular-nums">
+                    <div className="font-mono text-sm font-semibold text-slate-600 tabular-nums shrink-0">
                       {rosterEntry && rosterEntry.averageScore > 0
                         ? `${rosterEntry.averageScore}%`
                         : 'New'}
                     </div>
-                  </div>
+                  </button>
                 );
               })}
           </div>

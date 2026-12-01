@@ -76,4 +76,15 @@ export const SAMPLE_STUDENT_ROSTER: StudentRosterRecord[] = [
     lastActiveAt: '2026-11-24T08:30:00.000Z',
     origin: 'sample',
   },
+  {
+    id: 'student-rushda-06',
+    name: 'Rushda Fathima',
+    grade: 9,
+    preferredLanguage: 'en',
+    lessonsCompleted: 0,
+    averageScore: 0,
+    weakTopics: [],
+    lastActiveAt: '2026-12-01T05:41:00.000Z',
+    origin: 'sample',
+  },
 ];
