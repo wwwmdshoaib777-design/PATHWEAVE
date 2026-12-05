@@ -13,6 +13,7 @@ export const TeacherSyncView: React.FC = () => {
     learningPackets,
     attemptSync,
     exportPacketJson,
+    openAuthModal,
   } = usePathweave();
 
   const statusText =
@@ -47,25 +48,46 @@ export const TeacherSyncView: React.FC = () => {
         </button>
       </div>
 
-      {/* Honest Stage 2 Boundary Notice */}
+      {/* Stage 5.3.2C Sync Boundary Notice */}
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 flex items-start gap-3">
         <Info className="mt-0.5 h-5 w-5 text-amber-800 shrink-0" aria-hidden="true" />
         <div className="text-sm text-amber-950">
-          <div className="font-semibold">Stage 2 Local Queue & Offline Integrity</div>
-          <p className="mt-1 leading-relaxed">{messages.teacher.stage1SyncNotice}</p>
+          <div className="font-semibold">Stage 5.3.2C Cloud Sync &amp; Offline Integrity</div>
+          <p className="mt-1 leading-relaxed">
+            Authenticated student accounts synchronize quiz attempts, lesson progress, topic
+            mastery, and adaptive recommendations to PostgreSQL via{' '}
+            <span className="font-mono text-xs">POST /api/sync</span>. Every event stays safely in
+            IndexedDB until explicitly acknowledged by the server. Local teacher authoring events
+            remain retained in this browser queue.
+          </p>
         </div>
       </div>
 
       {lastSyncResult && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-800">
-          <div className="font-semibold text-slate-900">Last Synchronization Check</div>
-          <p className="mt-1 text-xs text-slate-600">
-            {lastSyncResult.message} · Retained locally:{' '}
-            <span className="font-mono font-semibold tabular-nums">
-              {lastSyncResult.retainedCount}
-            </span>{' '}
-            · Checked {new Date(lastSyncResult.attemptedAt).toLocaleString()}
-          </p>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-800 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="font-semibold text-slate-900">Last Synchronization Check</div>
+            <p className="mt-1 text-xs text-slate-600">
+              {lastSyncResult.message} · Synced:{' '}
+              <span className="font-mono font-semibold tabular-nums">
+                {lastSyncResult.syncedCount}
+              </span>{' '}
+              · Retained locally:{' '}
+              <span className="font-mono font-semibold tabular-nums">
+                {lastSyncResult.retainedCount}
+              </span>{' '}
+              · Checked {new Date(lastSyncResult.attemptedAt).toLocaleString()}
+            </p>
+          </div>
+          {lastSyncResult.requiresAuth && (
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="inline-flex min-h-[36px] items-center justify-center rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 self-start sm:self-auto shrink-0"
+            >
+              Sign In
+            </button>
+          )}
         </div>
       )}
 

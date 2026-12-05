@@ -59,6 +59,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     authStatus,
     openAuthModal,
     logoutAccount,
+    attemptSync,
   } = usePathweave();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -188,9 +189,36 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>{messages.pendingSync}</span>
-            <span className="font-mono font-semibold text-slate-800 tabular-nums">
-              {syncQueue.length}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono font-semibold text-slate-800 tabular-nums">
+                {syncQueue.length}
+              </span>
+              {syncQueue.length > 0 && network.isOnline && !offlineTestMode && (
+                authUser?.role === 'student' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void attemptSync();
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800 hover:bg-teal-100"
+                  >
+                    <RefreshCcw className="h-3 w-3" aria-hidden="true" />
+                    Sync
+                  </button>
+                ) : !authUser ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      openAuthModal('login');
+                    }}
+                    className="text-[11px] font-semibold text-teal-700 hover:text-teal-800 underline"
+                  >
+                    Sign in
+                  </button>
+                ) : null
+              )}
+            </div>
           </div>
         </div>
 

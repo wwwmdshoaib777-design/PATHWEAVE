@@ -801,9 +801,67 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     const effectiveOnline = reachable && !offlineTestMode;
     const summary = await syncService.attemptSync(effectiveOnline);
     setLastSyncResult(summary);
+    if (summary.requiresAuth && authStatus === 'authenticated') {
+      await authService.clearCachedDisplayUser();
+      setAuthUser(null);
+      setAuthStatus('unauthenticated');
+      setManagedStudents([]);
+    }
     await refreshData(studentProfileId);
     return summary;
-  }, [network, offlineTestMode, refreshData, studentProfileId]);
+  }, [authStatus, network, offlineTestMode, refreshData, studentProfileId]);
+
+  const hasPendingSyncEvents = useMemo(
+    () => syncQueue.some((item) => item.status === 'pending'),
+    [syncQueue]
+  );
+
+  // Automatically synchronize newly pending student events when verified online.
+  // Only sends status === 'pending' items so rejected/cross-user events never auto-loop.
+  useEffect(() => {
+    if (
+      !ready ||
+      !network.isOnline ||
+      offlineTestMode ||
+      authStatus !== 'authenticated' ||
+      authUser?.role !== 'student' ||
+      !hasPendingSyncEvents
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function runAutoSync() {
+      const summary = await syncService.attemptSync(true, { pendingOnly: true });
+      if (cancelled) return;
+      if (summary.attempted) {
+        setLastSyncResult(summary);
+        if (summary.requiresAuth) {
+          await authService.clearCachedDisplayUser();
+          setAuthUser(null);
+          setAuthStatus('unauthenticated');
+        }
+        await refreshData(authUser?.id ?? studentProfileId);
+      }
+    }
+
+    runAutoSync();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authStatus,
+    authUser?.id,
+    authUser?.role,
+    hasPendingSyncEvents,
+    network.isOnline,
+    offlineTestMode,
+    ready,
+    refreshData,
+    studentProfileId,
+  ]);
 
   const addLocalStudent = useCallback(
     async (input: CreateStudentInput) => {
