@@ -42,6 +42,7 @@ export const StudentDashboardView: React.FC = () => {
     toggleDownloadLesson,
     changeLanguage,
     switchActiveStudent,
+    authUser,
   } = usePathweave();
 
   const completedCount = progressRecords.filter((p) => p.status === 'completed').length;
@@ -103,21 +104,28 @@ export const StudentDashboardView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
-              <UserCheck className="h-4 w-4 text-teal-700" aria-hidden="true" />
-              <span>Active Student:</span>
-              <select
-                value={activeStudentId}
-                onChange={(e) => switchActiveStudent(e.target.value)}
-                className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
-              >
-                {studentsRoster.map((student) => (
-                  <option key={student.id} value={student.id}>
-                    {student.name} (Gr {student.grade})
-                  </option>
-                ))}
-              </select>
-            </label>
+            {authUser?.role === 'student' ? (
+              <div className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-medium text-teal-900">
+                <UserCheck className="h-4 w-4 text-teal-700 shrink-0" aria-hidden="true" />
+                <span className="font-mono font-semibold">{authUser.loginCode}</span>
+              </div>
+            ) : (
+              <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-600">
+                <UserCheck className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                <span>Active Student:</span>
+                <select
+                  value={activeStudentId}
+                  onChange={(e) => switchActiveStudent(e.target.value)}
+                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900"
+                >
+                  {studentsRoster.map((student) => (
+                    <option key={student.id} value={student.id}>
+                      {student.name} (Gr {student.grade})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <div className="flex items-center rounded-lg bg-slate-100 p-1">
               {(['en', 'kn', 'hi'] as const).map((code) => (

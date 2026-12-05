@@ -1,6 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronRight, Plus, Search, Trash2 } from 'lucide-react';
+import {
+  Check,
+  ChevronRight,
+  Copy,
+  KeyRound,
+  LogIn,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldCheck,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
 import { usePathweave } from '../../context/PathweaveContext';
+import { ProvisionedStudentResult } from '../../modules/auth/authService';
 import { LanguageCode } from '../../types/domain';
 import { TeacherStudentProfileView } from './TeacherStudentProfileView';
 
@@ -15,6 +29,17 @@ export const TeacherStudentsView: React.FC = () => {
     closeStudentProfile,
     addLocalStudent,
     removeLocalStudent,
+    authUser,
+    authStatus,
+    network,
+    openAuthModal,
+    managedStudents,
+    managedStudentsLoading,
+    managedStudentsError,
+    refreshManagedStudents,
+    provisionStudentAccount,
+    resetManagedStudentPin,
+    setManagedStudentActive,
   } = usePathweave();
   const [search, setSearch] = useState('');
   const [gradeFilter, setGradeFilter] = useState<number | 'all'>('all');
@@ -24,6 +49,22 @@ export const TeacherStudentsView: React.FC = () => {
   const [grade, setGrade] = useState(7);
   const [preferredLanguage, setPreferredLanguage] = useState<LanguageCode>('kn');
   const [saving, setSaving] = useState(false);
+
+  const [showProvisionForm, setShowProvisionForm] = useState(false);
+  const [provName, setProvName] = useState('');
+  const [provGrade, setProvGrade] = useState(7);
+  const [provLang, setProvLang] = useState<LanguageCode>('kn');
+  const [provCustomCode, setProvCustomCode] = useState('');
+  const [provSaving, setProvSaving] = useState(false);
+  const [provError, setProvError] = useState<string | null>(null);
+  const [issuedCredential, setIssuedCredential] = useState<
+    (ProvisionedStudentResult & { heading: string }) | null
+  >(null);
+  const [copiedCredential, setCopiedCredential] = useState(false);
+  const [confirmResetId, setConfirmResetId] = useState<string | null>(null);
+  const [busyStudentId, setBusyStudentId] = useState<string | null>(null);
+
+  const isVerifiedTeacher = authStatus === 'authenticated' && authUser?.role === 'teacher';
 
   const selectedStudent = useMemo(
     () =>
@@ -61,6 +102,79 @@ export const TeacherStudentsView: React.FC = () => {
     }
   };
 
+  const handleProvisionStudent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!provName.trim() || provSaving) return;
+    setProvSaving(true);
+    setProvError(null);
+    try {
+      const result = await provisionStudentAccount({
+        name: provName.trim(),
+        grade: provGrade,
+        preferredLanguage: provLang,
+        loginCode: provCustomCode.trim() || undefined,
+      });
+      setIssuedCredential({
+        ...result,
+        heading: 'Student Account Created — Save Temporary PIN Now',
+      });
+      setCopiedCredential(false);
+      setProvName('');
+      setProvGrade(7);
+      setProvLang('kn');
+      setProvCustomCode('');
+      setShowProvisionForm(false);
+    } catch (err) {
+      setProvError(err instanceof Error ? err.message : 'Unable to create student account.');
+    } finally {
+      setProvSaving(false);
+    }
+  };
+
+  const handleResetPin = async (studentId: string) => {
+    if (busyStudentId) return;
+    setBusyStudentId(studentId);
+    setProvError(null);
+    try {
+      const result = await resetManagedStudentPin(studentId);
+      setIssuedCredential({
+        ...result,
+        heading: 'Student PIN Reset — Share New Temporary PIN',
+      });
+      setCopiedCredential(false);
+      setConfirmResetId(null);
+    } catch (err) {
+      setProvError(err instanceof Error ? err.message : 'Unable to reset student PIN.');
+    } finally {
+      setBusyStudentId(null);
+    }
+  };
+
+  const handleToggleActive = async (studentId: string, nextActive: boolean) => {
+    if (busyStudentId) return;
+    setBusyStudentId(studentId);
+    setProvError(null);
+    try {
+      await setManagedStudentActive(studentId, nextActive);
+    } catch (err) {
+      setProvError(err instanceof Error ? err.message : 'Unable to update student status.');
+    } finally {
+      setBusyStudentId(null);
+    }
+  };
+
+  const handleCopyCredential = async () => {
+    if (!issuedCredential || !navigator.clipboard) return;
+    try {
+      await navigator.clipboard.writeText(
+        `Student: ${issuedCredential.student.name}\nLogin Code: ${issuedCredential.student.loginCode}\nPIN: ${issuedCredential.temporaryPin}`
+      );
+      setCopiedCredential(true);
+    } catch {
+      setCopiedCredential(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -69,19 +183,371 @@ export const TeacherStudentsView: React.FC = () => {
             {messages.teacher.studentManagement}
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Sample rural classroom roster combined with students added locally in IndexedDB.
+            Manage verified student login accounts alongside your offline classroom roster in
+            IndexedDB.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowAddForm((prev) => !prev)}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 self-start"
-        >
-          <Plus className="h-4 w-4" aria-hidden="true" />
-          {messages.teacher.addStudent}
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          {isVerifiedTeacher && (
+            <button
+              type="button"
+              disabled={!network.isOnline}
+              onClick={() => {
+                setShowProvisionForm((prev) => !prev);
+                setProvError(null);
+              }}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+            >
+              <UserPlus className="h-4 w-4" aria-hidden="true" />
+              Create Login Account
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowAddForm((prev) => !prev)}
+            className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold ${
+              isVerifiedTeacher
+                ? 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                : 'bg-teal-700 text-white hover:bg-teal-800'
+            }`}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {messages.teacher.addStudent}
+          </button>
+        </div>
       </div>
+
+      {/* One-time Issued Student Credential Banner (kept strictly in memory) */}
+      {issuedCredential && (
+        <section
+          role="status"
+          className="rounded-xl border border-teal-300 bg-teal-50 p-5 space-y-3"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-teal-950">
+              <KeyRound className="h-4 w-4 text-teal-700 shrink-0" aria-hidden="true" />
+              <span>{issuedCredential.heading}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIssuedCredential(null)}
+              aria-label="Dismiss issued credentials"
+              className="rounded-md p-1 text-teal-800 hover:bg-teal-100"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <p className="text-xs text-teal-900">
+            This 6-digit PIN is shown <strong>only once</strong>. Only its secure hash is stored on
+            the server. If forgotten later, use <strong>Reset PIN</strong>.
+          </p>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-lg border border-teal-200 bg-white p-3">
+              <div className="text-[11px] font-medium text-slate-500">Student</div>
+              <div className="mt-0.5 text-sm font-semibold text-slate-900">
+                {issuedCredential.student.name}
+                {issuedCredential.student.grade ? ` (Gr ${issuedCredential.student.grade})` : ''}
+              </div>
+            </div>
+            <div className="rounded-lg border border-teal-200 bg-white p-3">
+              <div className="text-[11px] font-medium text-slate-500">Login Code</div>
+              <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 select-all">
+                {issuedCredential.student.loginCode}
+              </div>
+            </div>
+            <div className="rounded-lg border border-teal-200 bg-white p-3">
+              <div className="text-[11px] font-medium text-slate-500">Temporary 6-Digit PIN</div>
+              <div className="mt-0.5 font-mono text-base font-bold tracking-widest text-teal-900 select-all">
+                {issuedCredential.temporaryPin}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleCopyCredential}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+            >
+              {copiedCredential ? (
+                <>
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                  Copy Credentials
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIssuedCredential(null)}
+              className="min-h-[36px] rounded-lg border border-teal-300 bg-white px-3 py-1.5 text-xs font-medium text-teal-900 hover:bg-teal-100"
+            >
+              I Have Recorded This PIN
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Server-Verified Student Account Provisioning Section */}
+      {isVerifiedTeacher ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-teal-700 shrink-0" aria-hidden="true" />
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">
+                  Verified Student Login Accounts ({managedStudents.length})
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Scoped to teacher <span className="font-mono">{authUser?.loginCode}</span>.
+                  Students sign in with their login code and 6-digit PIN.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => refreshManagedStudents()}
+              disabled={managedStudentsLoading || !network.isOnline}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 text-teal-700 ${managedStudentsLoading ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              Refresh
+            </button>
+          </div>
+
+          {showProvisionForm && (
+            <form
+              onSubmit={handleProvisionStudent}
+              className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-4"
+            >
+              <div className="text-sm font-semibold text-slate-900">
+                Create Student Login Account (Auto-Generates 6-Digit PIN)
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label
+                    htmlFor="prov-student-name"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Full Name
+                  </label>
+                  <input
+                    id="prov-student-name"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    value={provName}
+                    onChange={(e) => setProvName(e.target.value)}
+                    placeholder="e.g. Rushda Fathima"
+                    className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="prov-student-grade"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Grade
+                  </label>
+                  <select
+                    id="prov-student-grade"
+                    value={provGrade}
+                    onChange={(e) => setProvGrade(Number(e.target.value))}
+                    className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  >
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((g) => (
+                      <option key={g} value={g}>
+                        Grade {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="prov-student-lang"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Preferred Language
+                  </label>
+                  <select
+                    id="prov-student-lang"
+                    value={provLang}
+                    onChange={(e) => setProvLang(e.target.value as LanguageCode)}
+                    className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                  >
+                    <option value="kn">Kannada</option>
+                    <option value="en">English</option>
+                    <option value="hi">Hindi</option>
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="prov-student-code"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Login Code (optional)
+                  </label>
+                  <input
+                    id="prov-student-code"
+                    type="text"
+                    maxLength={32}
+                    value={provCustomCode}
+                    onChange={(e) => setProvCustomCode(e.target.value.toUpperCase())}
+                    placeholder="Auto-generated if blank"
+                    className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs uppercase placeholder:font-sans placeholder:normal-case"
+                  />
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={provSaving || !network.isOnline}
+                  className="min-h-[40px] rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                >
+                  {provSaving ? 'Generating Credentials...' : 'Create Account & Generate PIN'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowProvisionForm(false)}
+                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+
+          {(provError || managedStudentsError) && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+            >
+              {provError ?? managedStudentsError}
+            </div>
+          )}
+
+          {managedStudents.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+              {managedStudentsLoading
+                ? 'Loading verified student accounts...'
+                : 'No verified student login accounts created yet. Click "Create Login Account" to issue a unique login code and 6-digit PIN.'}
+            </div>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-4 py-2.5">Student</th>
+                    <th className="px-4 py-2.5">Login Code</th>
+                    <th className="px-4 py-2.5">Grade</th>
+                    <th className="px-4 py-2.5">Status</th>
+                    <th className="px-4 py-2.5 text-right">Credentials & Access</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {managedStudents.map((acct) => {
+                    const isBusy = busyStudentId === acct.id;
+                    return (
+                      <tr key={acct.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-2.5 font-medium text-slate-900">{acct.name}</td>
+                        <td className="px-4 py-2.5 font-mono text-slate-800">{acct.loginCode}</td>
+                        <td className="px-4 py-2.5 text-slate-600 tabular-nums">
+                          {acct.grade ? `Grade ${acct.grade}` : '—'}
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`font-semibold ${
+                              acct.isActive ? 'text-teal-700' : 'text-slate-400'
+                            }`}
+                          >
+                            {acct.isActive ? 'Active' : 'Inactive'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {confirmResetId === acct.id ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleResetPin(acct.id)}
+                                  className="min-h-[30px] rounded-md bg-teal-700 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                                >
+                                  Confirm Reset
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmResetId(null)}
+                                  className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-50"
+                                >
+                                  Cancel
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy || !network.isOnline}
+                                onClick={() => setConfirmResetId(acct.id)}
+                                className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              >
+                                Reset PIN
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={isBusy || !network.isOnline}
+                              onClick={() => handleToggleActive(acct.id, !acct.isActive)}
+                              className="min-h-[30px] rounded-md border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                            >
+                              {acct.isActive ? 'Deactivate' : 'Reactivate'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      ) : (
+        <section className="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-2.5 text-xs text-slate-600">
+            <KeyRound className="mt-0.5 h-4 w-4 text-teal-700 shrink-0" aria-hidden="true" />
+            <span>
+              <strong className="text-slate-900">Sign in as a teacher</strong> to create
+              server-verified student login codes and 6-digit PINs stored in PostgreSQL. Your local
+              offline roster below stays available anytime.
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openAuthModal('login')}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+            >
+              <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+              Teacher Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => openAuthModal('setup')}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              Initial Setup
+            </button>
+          </div>
+        </section>
+      )}
 
       {showAddForm && (
         <form

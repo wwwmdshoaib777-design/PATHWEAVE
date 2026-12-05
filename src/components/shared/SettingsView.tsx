@@ -3,10 +3,14 @@ import {
   Download,
   FlaskConical,
   HardDrive,
+  KeyRound,
   Languages,
+  LogIn,
+  LogOut,
   RefreshCw,
   ShieldCheck,
   UserCheck,
+  UserPlus,
 } from 'lucide-react';
 import { usePathweave } from '../../context/PathweaveContext';
 import { LanguageCode } from '../../types/domain';
@@ -33,6 +37,10 @@ export const SettingsView: React.FC = () => {
     changeLanguage,
     switchRole,
     resetLocalStorage,
+    authUser,
+    authStatus,
+    openAuthModal,
+    logoutAccount,
   } = usePathweave();
 
   const [resetConfirmed, setResetConfirmed] = useState(false);
@@ -176,6 +184,84 @@ export const SettingsView: React.FC = () => {
         </div>
       </section>
 
+      {/* Account & Server Authentication */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="flex items-start gap-3">
+          <KeyRound className="mt-0.5 h-5 w-5 text-teal-700 shrink-0" aria-hidden="true" />
+          <div className="flex-1">
+            <h3 className="text-base font-semibold text-slate-900">Account & Authentication</h3>
+            {authUser ? (
+              <div className="mt-1 space-y-1 text-sm text-slate-600">
+                <p>
+                  Signed in as <span className="font-semibold text-slate-900">{authUser.name}</span>{' '}
+                  (<span className="font-mono text-xs text-slate-800">{authUser.loginCode}</span>) ·{' '}
+                  <span className="capitalize">{authUser.role}</span>
+                  {authUser.grade ? ` · Grade ${authUser.grade}` : ''}
+                </p>
+                <p className="text-xs text-slate-500">
+                  Status:{' '}
+                  <span className="font-medium text-slate-700">
+                    {authStatus === 'authenticated'
+                      ? 'Verified server session (HttpOnly cookie)'
+                      : 'Cached offline display profile (sign in online to verify server actions)'}
+                  </span>
+                </p>
+              </div>
+            ) : (
+              <p className="mt-1 text-sm text-slate-600">
+                Using local offline mode. Sign in with a teacher password or teacher-issued student
+                login code and 6-digit PIN, or run one-time initial teacher setup.
+              </p>
+            )}
+            <p className="mt-2 text-xs text-slate-500">
+              Session tokens and PIN hashes are never stored in IndexedDB or localStorage. Cached
+              offline profiles store display metadata only.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-3">
+              {authUser ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('login')}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <LogIn className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                    Switch Account
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => logoutAccount()}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    Sign Out
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('login')}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                  >
+                    <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('setup')}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                    Initial Teacher Setup
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Role Switcher */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex items-start gap-3">
@@ -188,30 +274,38 @@ export const SettingsView: React.FC = () => {
               Active profile: <span className="font-medium text-slate-900">{profile.name}</span> ·{' '}
               {profile.schoolName} · {profile.gradeOrSubject}
             </p>
-            <div className="mt-4 flex flex-wrap gap-3">
-              <button
-                type="button"
-                onClick={() => switchRole('student')}
-                className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  role === 'student'
-                    ? 'bg-teal-700 text-white'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {messages.studentPortal}
-              </button>
-              <button
-                type="button"
-                onClick={() => switchRole('teacher')}
-                className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  role === 'teacher'
-                    ? 'bg-teal-700 text-white'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                {messages.teacherPortal}
-              </button>
-            </div>
+            {authUser?.role === 'student' ? (
+              <p className="mt-3 text-xs text-slate-600">
+                Portal role is locked to Student while signed in as{' '}
+                <span className="font-mono font-medium">{authUser.loginCode}</span>. Sign out or
+                switch accounts above to access the Teacher Portal.
+              </p>
+            ) : (
+              <div className="mt-4 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => switchRole('student')}
+                  className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    role === 'student'
+                      ? 'bg-teal-700 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {messages.studentPortal}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => switchRole('teacher')}
+                  className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    role === 'teacher'
+                      ? 'bg-teal-700 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {messages.teacherPortal}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </section>

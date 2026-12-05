@@ -1,0 +1,316 @@
+import { AuthUser, LanguageCode, ManagedStudentAccount } from '../../types/domain';
+import { storageService } from '../storage/storageService';
+
+const PREF_CACHED_AUTH_USER_KEY = 'auth_cached_user';
+const REQUEST_TIMEOUT_MS = 10000;
+
+export interface SetupTeacherInput {
+  bootstrapCode: string;
+  name: string;
+  loginCode: string;
+  password: string;
+  preferredLanguage: LanguageCode;
+}
+
+export interface ProvisionStudentInput {
+  name: string;
+  grade: number;
+  preferredLanguage: LanguageCode;
+  loginCode?: string;
+}
+
+export interface ProvisionedStudentResult {
+  student: ManagedStudentAccount;
+  temporaryPin: string;
+}
+
+export type SessionCheckResult =
+  | { status: 'authenticated'; user: AuthUser; expiresAt: string }
+  | { status: 'unauthenticated' }
+  | { status: 'unreachable' };
+
+export class AuthApiError extends Error {
+  status: number;
+  retryAfterSeconds?: number;
+
+  constructor(message: string, status: number, retryAfterSeconds?: number) {
+    super(message);
+    this.name = 'AuthApiError';
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
+function isJsonResponse(res: Response): boolean {
+  const contentType = res.headers.get('content-type') ?? '';
+  return contentType.toLowerCase().includes('application/json');
+}
+
+function sanitizeCachedUser(user: AuthUser): AuthUser {
+  return {
+    id: String(user.id),
+    loginCode: String(user.loginCode),
+    name: String(user.name),
+    role: user.role === 'teacher' ? 'teacher' : 'student',
+    grade: typeof user.grade === 'number' ? user.grade : null,
+    preferredLanguage:
+      user.preferredLanguage === 'kn' || user.preferredLanguage === 'hi'
+        ? user.preferredLanguage
+        : 'en',
+    teacherId: typeof user.teacherId === 'string' ? user.teacherId : null,
+    createdAt: String(user.createdAt),
+  };
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, {
+      ...init,
+      credentials: 'include',
+      signal: controller.signal,
+    });
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
+
+async function parseErrorResponse(res: Response, fallbackMessage: string): Promise<AuthApiError> {
+  const retryHeader = res.headers.get('retry-after');
+  const retryAfterSeconds = retryHeader ? Number(retryHeader) : undefined;
+
+  if (!isJsonResponse(res)) {
+    return new AuthApiError(
+      'Authentication server endpoint is unavailable in this environment.',
+      res.status
+    );
+  }
+
+  const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  const message =
+    typeof data?.error === 'string' && data.error.trim().length > 0
+      ? data.error
+      : fallbackMessage;
+
+  return new AuthApiError(
+    message,
+    res.status,
+    Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : undefined
+  );
+}
+
+class AuthService {
+  /**
+   * Stores display-only profile metadata in IndexedDB for offline UI continuity.
+   * Session tokens, passwords, and PINs are NEVER persisted in IndexedDB or localStorage.
+   */
+  async getCachedDisplayUser(): Promise<AuthUser | null> {
+    const adapter = await storageService.getAdapter();
+    const cached = await adapter.get<AuthUser>('preferences', PREF_CACHED_AUTH_USER_KEY);
+    if (!cached || typeof cached.id !== 'string' || typeof cached.loginCode !== 'string') {
+      return null;
+    }
+    return sanitizeCachedUser(cached);
+  }
+
+  async saveCachedDisplayUser(user: AuthUser): Promise<void> {
+    const adapter = await storageService.getAdapter();
+    await adapter.put('preferences', PREF_CACHED_AUTH_USER_KEY, sanitizeCachedUser(user));
+  }
+
+  async clearCachedDisplayUser(): Promise<void> {
+    const adapter = await storageService.getAdapter();
+    await adapter.delete('preferences', PREF_CACHED_AUTH_USER_KEY);
+  }
+
+  async fetchCurrentSession(): Promise<SessionCheckResult> {
+    try {
+      const res = await fetchWithTimeout('/api/auth/me', { method: 'GET' });
+      if (!isJsonResponse(res)) {
+        return { status: 'unreachable' };
+      }
+      if (res.status === 401) {
+        return { status: 'unauthenticated' };
+      }
+      if (!res.ok) {
+        return { status: 'unreachable' };
+      }
+      const data = (await res.json().catch(() => null)) as {
+        user?: AuthUser;
+        expiresAt?: string;
+      } | null;
+      if (!data?.user || typeof data.user.id !== 'string') {
+        return { status: 'unreachable' };
+      }
+      const cleanUser = sanitizeCachedUser(data.user);
+      await this.saveCachedDisplayUser(cleanUser);
+      return {
+        status: 'authenticated',
+        user: cleanUser,
+        expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : '',
+      };
+    } catch {
+      return { status: 'unreachable' };
+    }
+  }
+
+  async login(loginCode: string, passcode: string): Promise<{ user: AuthUser; expiresAt: string }> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          loginCode: loginCode.trim().toUpperCase(),
+          passcode,
+        }),
+      });
+    } catch {
+      throw new AuthApiError('Unable to reach authentication server. Check your internet connection.', 0);
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Sign-in failed. Please verify your login code and passcode.');
+    }
+
+    const data = (await res.json()) as { user: AuthUser; expiresAt: string };
+    const cleanUser = sanitizeCachedUser(data.user);
+    await this.saveCachedDisplayUser(cleanUser);
+    return { user: cleanUser, expiresAt: data.expiresAt };
+  }
+
+  async setupInitialTeacher(
+    input: SetupTeacherInput
+  ): Promise<{ user: AuthUser; expiresAt: string }> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/auth/setup-teacher', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bootstrapCode: input.bootstrapCode.trim(),
+          name: input.name.trim(),
+          loginCode: input.loginCode.trim().toUpperCase(),
+          password: input.password,
+          preferredLanguage: input.preferredLanguage,
+        }),
+      });
+    } catch {
+      throw new AuthApiError('Unable to reach authentication server. Check your internet connection.', 0);
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Initial teacher setup failed.');
+    }
+
+    const data = (await res.json()) as { user: AuthUser; expiresAt: string };
+    const cleanUser = sanitizeCachedUser(data.user);
+    await this.saveCachedDisplayUser(cleanUser);
+    return { user: cleanUser, expiresAt: data.expiresAt };
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await fetchWithTimeout('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Clear local display metadata even if offline or server unreachable
+    } finally {
+      await this.clearCachedDisplayUser();
+    }
+  }
+
+  async listTeacherStudents(): Promise<ManagedStudentAccount[]> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/teacher/students', { method: 'GET' });
+    } catch {
+      throw new AuthApiError('Unable to load student accounts while offline.', 0);
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Unable to load student accounts.');
+    }
+
+    const data = (await res.json()) as { students?: ManagedStudentAccount[] };
+    return Array.isArray(data.students) ? data.students : [];
+  }
+
+  async createTeacherStudent(input: ProvisionStudentInput): Promise<ProvisionedStudentResult> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/teacher/students', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: input.name.trim(),
+          grade: input.grade,
+          preferredLanguage: input.preferredLanguage,
+          ...(input.loginCode?.trim()
+            ? { loginCode: input.loginCode.trim().toUpperCase() }
+            : {}),
+        }),
+      });
+    } catch {
+      throw new AuthApiError('Unable to reach server to create student account.', 0);
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Unable to create student account.');
+    }
+
+    const data = (await res.json()) as ProvisionedStudentResult;
+    return {
+      student: data.student,
+      temporaryPin: data.temporaryPin,
+    };
+  }
+
+  async resetStudentPin(studentId: string): Promise<ProvisionedStudentResult> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/teacher/students', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId,
+          action: 'reset_pin',
+        }),
+      });
+    } catch {
+      throw new AuthApiError('Unable to reach server to reset student PIN.', 0);
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Unable to reset student PIN.');
+    }
+
+    return (await res.json()) as ProvisionedStudentResult;
+  }
+
+  async setStudentActive(studentId: string, isActive: boolean): Promise<ManagedStudentAccount> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/teacher/students', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentId,
+          action: 'set_active',
+          isActive,
+        }),
+      });
+    } catch {
+      throw new AuthApiError('Unable to reach server to update student status.', 0);
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Unable to update student status.');
+    }
+
+    const data = (await res.json()) as { student: ManagedStudentAccount };
+    return data.student;
+  }
+}
+
+export const authService = new AuthService();

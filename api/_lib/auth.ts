@@ -16,6 +16,11 @@ export interface SafeUserProfile {
   createdAt: string;
 }
 
+export interface SafeManagedStudent extends SafeUserProfile {
+  role: 'student';
+  isActive: boolean;
+}
+
 export interface VerifiedSessionContext {
   sessionId: string;
   expiresAt: string;
@@ -187,6 +192,30 @@ export function mapDbUserToSafeProfile(row: Record<string, unknown>): SafeUserPr
   };
 }
 
+export function mapDbRowToManagedStudent(row: Record<string, unknown>): SafeManagedStudent {
+  const base = mapDbUserToSafeProfile(row);
+  return {
+    ...base,
+    role: 'student',
+    isActive: row.is_active === true,
+  };
+}
+
+export function generateSecureSixDigitPin(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export function generateStudentLoginCode(displayName: string, grade: number): string {
+  const asciiAlphaNum = displayName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  const namePrefix = (asciiAlphaNum.slice(0, 6) || 'STU').replace(/^[^A-Z0-9]+/, '') || 'STU';
+  const suffix = String(crypto.randomInt(1000, 10000));
+  return `${namePrefix}-G${grade}-${suffix}`.slice(0, 32);
+}
+
 export async function createSession(
   userId: string
 ): Promise<{ sessionId: string; rawToken: string; expiresAt: string }> {
@@ -275,6 +304,46 @@ export async function revokeSessionByToken(rawToken: string | null): Promise<voi
     `,
     [tokenHash]
   );
+}
+
+export async function revokeAllSessionsForUser(userId: string): Promise<void> {
+  const sql = getSql();
+  await sql.query(
+    `
+      UPDATE sessions
+      SET revoked_at = NOW()
+      WHERE user_id = $1
+        AND revoked_at IS NULL
+    `,
+    [userId]
+  );
+}
+
+export async function requireAuthenticatedSession(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<VerifiedSessionContext | null> {
+  const verified = await verifySessionRequest(req);
+  if (!verified) {
+    sendJson(res, 401, { error: 'Authentication required.' });
+    return null;
+  }
+  return verified;
+}
+
+export async function requireTeacherSession(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<VerifiedSessionContext | null> {
+  const verified = await requireAuthenticatedSession(req, res);
+  if (!verified) {
+    return null;
+  }
+  if (verified.user.role !== 'teacher') {
+    sendJson(res, 403, { error: 'Teacher authorization is required.' });
+    return null;
+  }
+  return verified;
 }
 
 function hashBucketIdentifier(value: string): string {

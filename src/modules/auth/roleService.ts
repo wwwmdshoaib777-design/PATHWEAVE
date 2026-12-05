@@ -149,6 +149,33 @@ class RoleService {
     const adapter = await storageService.getAdapter();
     await adapter.delete('students', studentId);
   }
+
+  async upsertManagedStudentMetadata(student: {
+    id: string;
+    name: string;
+    grade: number | null;
+    preferredLanguage: LanguageCode;
+    loginCode: string;
+    isActive: boolean;
+    createdAt: string;
+  }): Promise<void> {
+    const adapter = await storageService.getAdapter();
+    const existing = await adapter.get<StudentRosterRecord>('students', student.id);
+    const record: StudentRosterRecord = {
+      id: student.id,
+      name: student.name,
+      grade: student.grade ?? existing?.grade ?? 7,
+      preferredLanguage: student.preferredLanguage,
+      lessonsCompleted: existing?.lessonsCompleted ?? 0,
+      averageScore: existing?.averageScore ?? 0,
+      weakTopics: existing?.weakTopics ?? [],
+      lastActiveAt: existing?.lastActiveAt ?? student.createdAt,
+      origin: 'local',
+      loginCode: student.loginCode,
+      isActive: student.isActive,
+    };
+    await adapter.put('students', record.id, record);
+  }
 }
 
 export const roleService = new RoleService();

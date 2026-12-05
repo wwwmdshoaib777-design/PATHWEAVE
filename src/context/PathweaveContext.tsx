@@ -2,12 +2,15 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import {
   ActivityRecord,
   AdaptiveRecommendationRecord,
+  AuthStatus,
+  AuthUser,
   DownloadedLessonRecord,
   DownloadedMaterialRecord,
   LanguageCode,
   LearningPacket,
   Lesson,
   LessonProgressRecord,
+  ManagedStudentAccount,
   Quiz,
   QuizAttemptRecord,
   StoredQuizQuestion,
@@ -25,6 +28,13 @@ import {
 } from '../types/domain';
 import { buildTeacherAdaptiveOverview } from '../modules/adaptive/adaptiveEngine';
 import { adaptiveService } from '../modules/adaptive/adaptiveService';
+import {
+  AuthApiError,
+  authService,
+  ProvisionedStudentResult,
+  ProvisionStudentInput,
+  SetupTeacherInput,
+} from '../modules/auth/authService';
 import { CreateStudentInput, roleService } from '../modules/auth/roleService';
 import {
   CreateLocalLessonInput,
@@ -130,6 +140,22 @@ interface PathweaveContextValue {
   attemptSync: () => Promise<SyncAttemptSummary>;
   addLocalStudent: (input: CreateStudentInput) => Promise<void>;
   removeLocalStudent: (studentId: string) => Promise<void>;
+  authUser: AuthUser | null;
+  authStatus: AuthStatus;
+  authModalOpen: boolean;
+  authModalMode: 'login' | 'setup';
+  openAuthModal: (mode?: 'login' | 'setup') => void;
+  closeAuthModal: () => void;
+  loginWithCredentials: (loginCode: string, passcode: string) => Promise<AuthUser>;
+  setupInitialTeacher: (input: SetupTeacherInput) => Promise<AuthUser>;
+  logoutAccount: () => Promise<void>;
+  managedStudents: ManagedStudentAccount[];
+  managedStudentsLoading: boolean;
+  managedStudentsError: string | null;
+  refreshManagedStudents: () => Promise<void>;
+  provisionStudentAccount: (input: ProvisionStudentInput) => Promise<ProvisionedStudentResult>;
+  resetManagedStudentPin: (studentId: string) => Promise<ProvisionedStudentResult>;
+  setManagedStudentActive: (studentId: string, isActive: boolean) => Promise<ManagedStudentAccount>;
   createLocalLesson: (input: CreateLocalLessonInput) => Promise<Lesson>;
   updateLocalLesson: (lessonId: string, input: UpdateLocalLessonInput) => Promise<Lesson>;
   removeLocalLesson: (lessonId: string) => Promise<void>;
@@ -178,6 +204,13 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [lastSyncResult, setLastSyncResult] = useState<SyncAttemptSummary | null>(null);
   const [recentActivity, setRecentActivity] = useState<ActivityRecord[]>([]);
   const [diagnostics, setDiagnostics] = useState<StorageDiagnostics | null>(null);
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('unauthenticated');
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'setup'>('login');
+  const [managedStudents, setManagedStudents] = useState<ManagedStudentAccount[]>([]);
+  const [managedStudentsLoading, setManagedStudentsLoading] = useState(false);
+  const [managedStudentsError, setManagedStudentsError] = useState<string | null>(null);
 
   const network = useNetworkStatus(offlineTestMode);
   const swManager = useServiceWorkerManager();
@@ -253,26 +286,76 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setDiagnostics(loadedDiagnostics);
   }, []);
 
+  const buildStudentUserProfile = useCallback(
+    (user: AuthUser, displayLanguage: LanguageCode): UserProfile => {
+      const base = roleService.getProfileForRole('student', displayLanguage);
+      return {
+        ...base,
+        id: user.id,
+        role: 'student',
+        name: user.name,
+        gradeOrSubject: user.grade ? `Grade ${user.grade}` : base.gradeOrSubject,
+        preferredLanguage: displayLanguage,
+        loginCode: user.loginCode,
+      };
+    },
+    []
+  );
+
+  const loadManagedStudentsInternal = useCallback(
+    async (activeStudentIdForRefresh: string) => {
+      setManagedStudentsLoading(true);
+      setManagedStudentsError(null);
+      try {
+        const list = await authService.listTeacherStudents();
+        setManagedStudents(list);
+        await Promise.all(list.map((s) => roleService.upsertManagedStudentMetadata(s)));
+        await refreshData(activeStudentIdForRefresh);
+      } catch (err) {
+        if (err instanceof AuthApiError && err.status === 401) {
+          setAuthStatus('unauthenticated');
+          setAuthUser(null);
+          setManagedStudents([]);
+          await authService.clearCachedDisplayUser();
+        }
+        setManagedStudentsError(
+          err instanceof Error ? err.message : 'Unable to load student accounts.'
+        );
+      } finally {
+        setManagedStudentsLoading(false);
+      }
+    },
+    [refreshData]
+  );
+
   useEffect(() => {
     let cancelled = false;
 
     async function bootstrap() {
-      const prefs = await roleService.getSavedPreferences();
+      const [prefs, cachedUser] = await Promise.all([
+        roleService.getSavedPreferences(),
+        authService.getCachedDisplayUser(),
+      ]);
       if (cancelled) return;
 
       await roleService.ensureProfilesSeeded();
-      const activeProfile = await roleService.getActiveStudentProfile(
-        prefs.activeStudentId,
-        prefs.language
-      );
+      const initialStudentId =
+        cachedUser?.role === 'student' ? cachedUser.id : prefs.activeStudentId;
+      const activeProfile =
+        cachedUser?.role === 'student'
+          ? buildStudentUserProfile(cachedUser, prefs.language)
+          : await roleService.getActiveStudentProfile(initialStudentId, prefs.language);
       await lessonService.ensureSubjectsSeeded();
       await quizService.ensureQuizzesSeeded();
 
       if (cancelled) return;
-      setRole(prefs.role);
+      const initialRole = cachedUser?.role === 'student' ? 'student' : prefs.role;
+      setRole(initialRole);
       setLanguage(prefs.language);
       setOfflineTestModeState(prefs.offlineTestMode);
       setStudentProfile(activeProfile);
+      setAuthUser(cachedUser);
+      setAuthStatus(cachedUser ? 'offline_cached' : 'unauthenticated');
 
       await refreshData(activeProfile.id);
 
@@ -286,20 +369,202 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return () => {
       cancelled = true;
     };
-  }, [refreshData]);
+  }, [buildStudentUserProfile, refreshData]);
 
   const fallbackStudentProfile = roleService.getProfileForRole('student', language);
   const activeStudentProfile = studentProfile
     ? { ...studentProfile, preferredLanguage: language }
     : fallbackStudentProfile;
-  const profile =
-    role === 'student' ? activeStudentProfile : roleService.getProfileForRole('teacher', language);
+  const fallbackTeacherProfile = roleService.getProfileForRole('teacher', language);
+  const activeTeacherProfile: UserProfile =
+    authUser?.role === 'teacher'
+      ? {
+          ...fallbackTeacherProfile,
+          id: authUser.id,
+          name: authUser.name,
+          preferredLanguage: language,
+          loginCode: authUser.loginCode,
+        }
+      : fallbackTeacherProfile;
+  const profile = role === 'student' ? activeStudentProfile : activeTeacherProfile;
   const studentProfileId = activeStudentProfile.id;
   const messages = TRANSLATIONS[language];
+
+  // Re-verify HttpOnly server session non-blockingly when online
+  useEffect(() => {
+    if (!ready || !network.isOnline || offlineTestMode) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function verifySessionOnline() {
+      const result = await authService.fetchCurrentSession();
+      if (cancelled) return;
+
+      if (result.status === 'authenticated') {
+        const verified = result.user;
+        setAuthUser(verified);
+        setAuthStatus('authenticated');
+
+        if (verified.role === 'student') {
+          setRole('student');
+          await roleService.saveRolePreference('student');
+          await roleService.saveActiveStudentId(verified.id);
+          const nextProfile = buildStudentUserProfile(verified, language);
+          setStudentProfile(nextProfile);
+          setManagedStudents([]);
+          await refreshData(verified.id);
+        } else {
+          await loadManagedStudentsInternal(studentProfileId);
+        }
+      } else if (result.status === 'unauthenticated') {
+        await authService.clearCachedDisplayUser();
+        setAuthUser(null);
+        setAuthStatus('unauthenticated');
+        setManagedStudents([]);
+      }
+    }
+
+    verifySessionOnline();
+
+    return () => {
+      cancelled = true;
+    };
+    // Intentionally triggered on readiness and connectivity transitions
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, network.isOnline, offlineTestMode]);
 
   const teacherAdaptiveOverview = useMemo(
     () => buildTeacherAdaptiveOverview(studentsRoster, allQuizAttempts, allQuestions),
     [allQuestions, allQuizAttempts, studentsRoster]
+  );
+
+  const openAuthModal = useCallback((mode: 'login' | 'setup' = 'login') => {
+    setAuthModalMode(mode);
+    setAuthModalOpen(true);
+  }, []);
+
+  const closeAuthModal = useCallback(() => {
+    setAuthModalOpen(false);
+  }, []);
+
+  const applyExplicitSignedInUser = useCallback(
+    async (user: AuthUser) => {
+      setAuthUser(user);
+      setAuthStatus('authenticated');
+      setRole(user.role);
+      setLanguage(user.preferredLanguage);
+      await roleService.saveRolePreference(user.role);
+      await roleService.saveLanguagePreference(user.preferredLanguage);
+      setActiveLessonId(null);
+      setActiveQuizId(null);
+      setActiveAdaptiveQuiz(null);
+      setSelectedTeacherStudentId(null);
+
+      if (user.role === 'student') {
+        await roleService.saveActiveStudentId(user.id);
+        const nextStudentProfile = buildStudentUserProfile(user, user.preferredLanguage);
+        setStudentProfile(nextStudentProfile);
+        setManagedStudents([]);
+        setManagedStudentsError(null);
+        setStudentTab('dashboard');
+        await refreshData(user.id);
+      } else {
+        setTeacherTabState('dashboard');
+        await loadManagedStudentsInternal(studentProfileId);
+      }
+      setAuthModalOpen(false);
+    },
+    [buildStudentUserProfile, loadManagedStudentsInternal, refreshData, studentProfileId]
+  );
+
+  const loginWithCredentials = useCallback(
+    async (loginCode: string, passcode: string) => {
+      const { user } = await authService.login(loginCode, passcode);
+      await applyExplicitSignedInUser(user);
+      return user;
+    },
+    [applyExplicitSignedInUser]
+  );
+
+  const setupInitialTeacher = useCallback(
+    async (input: SetupTeacherInput) => {
+      const { user } = await authService.setupInitialTeacher(input);
+      await applyExplicitSignedInUser(user);
+      return user;
+    },
+    [applyExplicitSignedInUser]
+  );
+
+  const logoutAccount = useCallback(async () => {
+    await authService.logout();
+    setAuthUser(null);
+    setAuthStatus('unauthenticated');
+    setManagedStudents([]);
+    setManagedStudentsError(null);
+    setSelectedTeacherStudentId(null);
+    setActiveLessonId(null);
+    setActiveQuizId(null);
+    setActiveAdaptiveQuiz(null);
+    const defaultStudent = roleService.getProfileForRole('student', language);
+    await roleService.saveActiveStudentId(defaultStudent.id);
+    const loadedDefault = await roleService.getActiveStudentProfile(defaultStudent.id, language);
+    setStudentProfile(loadedDefault);
+    setRole('student');
+    await roleService.saveRolePreference('student');
+    setStudentTab('dashboard');
+    await refreshData(loadedDefault.id);
+  }, [language, refreshData]);
+
+  const refreshManagedStudents = useCallback(async () => {
+    if (authStatus !== 'authenticated' || authUser?.role !== 'teacher') {
+      return;
+    }
+    await loadManagedStudentsInternal(studentProfileId);
+  }, [authStatus, authUser?.role, loadManagedStudentsInternal, studentProfileId]);
+
+  const provisionStudentAccount = useCallback(
+    async (input: ProvisionStudentInput) => {
+      const result = await authService.createTeacherStudent(input);
+      setManagedStudents((prev) => [
+        result.student,
+        ...prev.filter((item) => item.id !== result.student.id),
+      ]);
+      await roleService.upsertManagedStudentMetadata(result.student);
+      await progressService.logActivity({
+        actorRole: 'teacher',
+        actorName: activeTeacherProfile.name,
+        category: 'student',
+        description: {
+          en: `Created verified student account: ${result.student.name} (${result.student.loginCode})`,
+          kn: `ದೃಢೀಕೃತ ವಿದ್ಯಾರ್ಥಿ ಖಾತೆ ರಚಿಸಲಾಗಿದೆ: ${result.student.name} (${result.student.loginCode})`,
+          hi: `सत्यापित छात्र खाता बनाया गया: ${result.student.name} (${result.student.loginCode})`,
+        },
+      });
+      await refreshData(studentProfileId);
+      return result;
+    },
+    [activeTeacherProfile.name, refreshData, studentProfileId]
+  );
+
+  const resetManagedStudentPin = useCallback(async (studentId: string) => {
+    const result = await authService.resetStudentPin(studentId);
+    setManagedStudents((prev) =>
+      prev.map((item) => (item.id === result.student.id ? result.student : item))
+    );
+    return result;
+  }, []);
+
+  const setManagedStudentActive = useCallback(
+    async (studentId: string, isActive: boolean) => {
+      const updated = await authService.setStudentActive(studentId, isActive);
+      setManagedStudents((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+      await roleService.upsertManagedStudentMetadata(updated);
+      await refreshData(studentProfileId);
+      return updated;
+    },
+    [refreshData, studentProfileId]
   );
 
   const setTeacherTab = useCallback((tab: TeacherNavTab) => {
@@ -316,17 +581,28 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setSelectedTeacherStudentId(null);
   }, []);
 
-  const switchRole = useCallback(async (nextRole: UserRole) => {
-    setRole(nextRole);
-    setActiveLessonId(null);
-    setActiveQuizId(null);
-    setActiveAdaptiveQuiz(null);
-    setSelectedTeacherStudentId(null);
-    await roleService.saveRolePreference(nextRole);
-  }, []);
+  const switchRole = useCallback(
+    async (nextRole: UserRole) => {
+      if (authUser?.role === 'student' && nextRole === 'teacher') {
+        openAuthModal('login');
+        return;
+      }
+      setRole(nextRole);
+      setActiveLessonId(null);
+      setActiveQuizId(null);
+      setActiveAdaptiveQuiz(null);
+      setSelectedTeacherStudentId(null);
+      await roleService.saveRolePreference(nextRole);
+    },
+    [authUser?.role, openAuthModal]
+  );
 
   const switchActiveStudent = useCallback(
     async (nextStudentId: string) => {
+      if (authUser?.role === 'student' && nextStudentId !== authUser.id) {
+        openAuthModal('login');
+        return;
+      }
       await roleService.saveActiveStudentId(nextStudentId);
       const nextProfile = await roleService.getActiveStudentProfile(nextStudentId, language);
       setStudentProfile(nextProfile);
@@ -335,7 +611,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setActiveAdaptiveQuiz(null);
       await refreshData(nextProfile.id);
     },
-    [language, refreshData]
+    [authUser?.id, authUser?.role, language, openAuthModal, refreshData]
   );
 
   const changeLanguage = useCallback(async (nextLang: LanguageCode) => {
@@ -823,6 +1099,22 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         attemptSync,
         addLocalStudent,
         removeLocalStudent,
+        authUser,
+        authStatus,
+        authModalOpen,
+        authModalMode,
+        openAuthModal,
+        closeAuthModal,
+        loginWithCredentials,
+        setupInitialTeacher,
+        logoutAccount,
+        managedStudents,
+        managedStudentsLoading,
+        managedStudentsError,
+        refreshManagedStudents,
+        provisionStudentAccount,
+        resetManagedStudentPin,
+        setManagedStudentActive,
         createLocalLesson,
         updateLocalLesson,
         removeLocalLesson,

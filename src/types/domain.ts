@@ -18,7 +18,26 @@ export interface UserProfile {
   district: string;
   gradeOrSubject: string;
   preferredLanguage: LanguageCode;
+  loginCode?: string;
 }
+
+export interface AuthUser {
+  id: string;
+  loginCode: string;
+  name: string;
+  role: UserRole;
+  grade: number | null;
+  preferredLanguage: LanguageCode;
+  teacherId: string | null;
+  createdAt: string;
+}
+
+export interface ManagedStudentAccount extends AuthUser {
+  role: 'student';
+  isActive: boolean;
+}
+
+export type AuthStatus = 'authenticated' | 'offline_cached' | 'unauthenticated';
 
 export type SubjectId = 'math' | 'science';
 
@@ -275,6 +294,8 @@ export interface StudentRosterRecord {
   weakTopics: string[];
   lastActiveAt: string;
   origin: DataOrigin;
+  loginCode?: string;
+  isActive?: boolean;
 }
 
 export interface LearningPacket {
