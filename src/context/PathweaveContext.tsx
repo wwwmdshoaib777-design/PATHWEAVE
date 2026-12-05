@@ -30,10 +30,12 @@ import { buildTeacherAdaptiveOverview } from '../modules/adaptive/adaptiveEngine
 import { adaptiveService } from '../modules/adaptive/adaptiveService';
 import {
   AuthApiError,
+  AuthModalMode,
   authService,
   ProvisionedStudentResult,
   ProvisionStudentInput,
   SetupTeacherInput,
+  TeacherRecoveryResult,
 } from '../modules/auth/authService';
 import { CreateStudentInput, roleService } from '../modules/auth/roleService';
 import {
@@ -150,11 +152,12 @@ interface PathweaveContextValue {
   authUser: AuthUser | null;
   authStatus: AuthStatus;
   authModalOpen: boolean;
-  authModalMode: 'login' | 'setup';
-  openAuthModal: (mode?: 'login' | 'setup') => void;
+  authModalMode: AuthModalMode;
+  openAuthModal: (mode?: AuthModalMode) => void;
   closeAuthModal: () => void;
   loginWithCredentials: (loginCode: string, passcode: string) => Promise<AuthUser>;
   setupInitialTeacher: (input: SetupTeacherInput) => Promise<AuthUser>;
+  recoverTeacherCredentials: (bootstrapCode: string) => Promise<TeacherRecoveryResult>;
   logoutAccount: () => Promise<void>;
   managedStudents: ManagedStudentAccount[];
   managedStudentsLoading: boolean;
@@ -219,7 +222,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatus>('unauthenticated');
   const [authModalOpen, setAuthModalOpen] = useState(false);
-  const [authModalMode, setAuthModalMode] = useState<'login' | 'setup'>('login');
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>('login');
   const [managedStudents, setManagedStudents] = useState<ManagedStudentAccount[]>([]);
   const [managedStudentsLoading, setManagedStudentsLoading] = useState(false);
   const [managedStudentsError, setManagedStudentsError] = useState<string | null>(null);
@@ -452,7 +455,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [allQuestions, allQuizAttempts, studentsRoster]
   );
 
-  const openAuthModal = useCallback((mode: 'login' | 'setup' = 'login') => {
+  const openAuthModal = useCallback((mode: AuthModalMode = 'login') => {
     setAuthModalMode(mode);
     setAuthModalOpen(true);
   }, []);
@@ -462,7 +465,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const applyExplicitSignedInUser = useCallback(
-    async (user: AuthUser) => {
+    async (user: AuthUser, options?: { keepModalOpen?: boolean }) => {
       setAuthUser(user);
       setAuthStatus('authenticated');
       setRole(user.role);
@@ -486,7 +489,9 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setTeacherTabState('dashboard');
         await loadManagedStudentsInternal(studentProfileId);
       }
-      setAuthModalOpen(false);
+      if (!options?.keepModalOpen) {
+        setAuthModalOpen(false);
+      }
     },
     [buildStudentUserProfile, loadManagedStudentsInternal, refreshData, studentProfileId]
   );
@@ -503,11 +508,21 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const setupInitialTeacher = useCallback(
     async (input: SetupTeacherInput) => {
       const { user } = await authService.setupInitialTeacher(input);
-      await applyExplicitSignedInUser(user);
+      await applyExplicitSignedInUser(user, { keepModalOpen: true });
       return user;
     },
     [applyExplicitSignedInUser]
   );
+
+  const recoverTeacherCredentials = useCallback(async (bootstrapCode: string) => {
+    const result = await authService.recoverTeacherCredentials(bootstrapCode);
+    // Old teacher sessions were revoked on the server; clear local authenticated state
+    setAuthUser(null);
+    setAuthStatus('unauthenticated');
+    setManagedStudents([]);
+    setManagedStudentsError(null);
+    return result;
+  }, []);
 
   const logoutAccount = useCallback(async () => {
     await authService.logout();
@@ -1202,6 +1217,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         closeAuthModal,
         loginWithCredentials,
         setupInitialTeacher,
+        recoverTeacherCredentials,
         logoutAccount,
         managedStudents,
         managedStudentsLoading,

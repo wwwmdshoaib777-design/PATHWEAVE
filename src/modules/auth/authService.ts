@@ -19,9 +19,18 @@ export interface ProvisionStudentInput {
   loginCode?: string;
 }
 
+export type AuthModalMode = 'login' | 'setup' | 'recover';
+
 export interface ProvisionedStudentResult {
   student: ManagedStudentAccount;
   temporaryPin: string;
+}
+
+export interface TeacherRecoveryResult {
+  user: AuthUser;
+  loginCode: string;
+  temporaryPassword: string;
+  previousSessionsRevoked: boolean;
 }
 
 export type SessionCheckResult =
@@ -208,6 +217,56 @@ class AuthService {
     const cleanUser = sanitizeCachedUser(data.user);
     await this.saveCachedDisplayUser(cleanUser);
     return { user: cleanUser, expiresAt: data.expiresAt };
+  }
+
+  /**
+   * Recovers the existing teacher account using the server-side TEACHER_BOOTSTRAP_CODE.
+   * Returned credentials are kept strictly in caller memory and NEVER stored locally.
+   */
+  async recoverTeacherCredentials(bootstrapCode: string): Promise<TeacherRecoveryResult> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/auth/recover-teacher', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          bootstrapCode: bootstrapCode.trim(),
+        }),
+      });
+    } catch {
+      throw new AuthApiError('Unable to reach authentication server. Check your internet connection.', 0);
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Teacher credential recovery failed.');
+    }
+
+    const data = (await res.json()) as {
+      user?: AuthUser;
+      loginCode?: unknown;
+      temporaryPassword?: unknown;
+      previousSessionsRevoked?: unknown;
+    };
+
+    if (
+      !data?.user ||
+      typeof data.loginCode !== 'string' ||
+      typeof data.temporaryPassword !== 'string' ||
+      !data.loginCode ||
+      !data.temporaryPassword
+    ) {
+      throw new AuthApiError('Server returned an incomplete recovery response.', 500);
+    }
+
+    // All prior server sessions were revoked; clear any cached offline display user
+    await this.clearCachedDisplayUser();
+
+    return {
+      user: sanitizeCachedUser(data.user),
+      loginCode: data.loginCode,
+      temporaryPassword: data.temporaryPassword,
+      previousSessionsRevoked: data.previousSessionsRevoked === true,
+    };
   }
 
   async logout(): Promise<void> {

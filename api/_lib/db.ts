@@ -4,6 +4,7 @@ export type SqlClient = NeonQueryFunction<false, false>;
 
 let cachedSqlClient: SqlClient | null = null;
 let cachedConnectionUrl: string | null = null;
+let testSqlClientOverride: SqlClient | null = null;
 let schemaReadyPromise: Promise<void> | null = null;
 let syncSchemaReadyPromise: Promise<void> | null = null;
 
@@ -18,7 +19,17 @@ export class DatabaseConfigError extends Error {
   }
 }
 
+export function setSqlClientForTesting(client: SqlClient | null): void {
+  testSqlClientOverride = client;
+  schemaReadyPromise = null;
+  syncSchemaReadyPromise = null;
+}
+
 export function getSql(): SqlClient {
+  if (testSqlClientOverride) {
+    return testSqlClientOverride;
+  }
+
   const connectionUrl = process.env.DATABASE_POSTGRES_URL?.trim();
   if (!connectionUrl) {
     throw new DatabaseConfigError('Server database configuration is missing.');

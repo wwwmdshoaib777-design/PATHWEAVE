@@ -8,6 +8,7 @@ import {
   LogIn,
   LogOut,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   UserCheck,
   UserPlus,
@@ -254,6 +255,14 @@ export const SettingsView: React.FC = () => {
                   >
                     <UserPlus className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
                     Initial Teacher Setup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal('recover')}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                    Recover Teacher Login
                   </button>
                 </>
               )}

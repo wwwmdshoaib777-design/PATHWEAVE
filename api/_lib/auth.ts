@@ -46,6 +46,9 @@ const RATE_BLOCK_SECONDS = 5 * 60; // 5 minutes temporary cooldown (never perman
 const ACCOUNT_MAX_FAILED_ATTEMPTS = 5;
 const IP_MAX_FAILED_ATTEMPTS = 20;
 const BOOTSTRAP_IP_MAX_FAILED_ATTEMPTS = 5;
+const RECOVERY_IP_MAX_FAILED_ATTEMPTS = 5;
+const RECOVERY_GLOBAL_MAX_FAILED_ATTEMPTS = 15;
+const RECOVERY_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 unambiguous chars (5 bits/char)
 
 const LOGIN_CODE_PATTERN = /^[A-Z0-9][A-Z0-9._-]{2,31}$/;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
@@ -214,6 +217,33 @@ export function generateStudentLoginCode(displayName: string, grade: number): st
   const namePrefix = (asciiAlphaNum.slice(0, 6) || 'STU').replace(/^[^A-Z0-9]+/, '') || 'STU';
   const suffix = String(crypto.randomInt(1000, 10000));
   return `${namePrefix}-G${grade}-${suffix}`.slice(0, 32);
+}
+
+export function generateTeacherLoginCode(displayName: string): string {
+  const asciiAlphaNum = displayName
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+  const namePrefix = (asciiAlphaNum.slice(0, 6) || 'MAIN').replace(/^[^A-Z0-9]+/, '') || 'MAIN';
+  const suffix = String(crypto.randomInt(1000, 10000));
+  return `TCH-${namePrefix}-${suffix}`.slice(0, 32);
+}
+
+/**
+ * Generates a 12-character CSPRNG password formatted as XXXX-XXXX-XXXX
+ * (60 bits of entropy, unambiguous uppercase/digits, satisfies 8-128 char policy).
+ */
+export function generateTeacherRecoveryPassword(): string {
+  const groups: string[] = [];
+  for (let g = 0; g < 3; g += 1) {
+    let segment = '';
+    for (let i = 0; i < 4; i += 1) {
+      segment += RECOVERY_PASSWORD_ALPHABET[crypto.randomInt(0, RECOVERY_PASSWORD_ALPHABET.length)];
+    }
+    groups.push(segment);
+  }
+  return groups.join('-');
 }
 
 export async function createSession(
@@ -489,6 +519,52 @@ export async function clearBootstrapRateLimit(clientIp: string): Promise<void> {
   ]);
 }
 
+const RECOVERY_GLOBAL_BUCKET_KEY = 'recover_global:primary_teacher';
+
+export async function checkRecoveryRateLimit(clientIp: string): Promise<RateLimitStatus> {
+  const [ipRetry, globalRetry] = await Promise.all([
+    getBucketRetryAfter(buildIpBucketKey(clientIp, 'recover')),
+    getBucketRetryAfter(RECOVERY_GLOBAL_BUCKET_KEY),
+  ]);
+
+  const retryAfterSeconds = Math.max(ipRetry, globalRetry);
+  return {
+    allowed: retryAfterSeconds === 0,
+    retryAfterSeconds,
+  };
+}
+
+export async function recordFailedRecoveryAttempt(clientIp: string): Promise<RateLimitStatus> {
+  const [ipRetry, globalRetry] = await Promise.all([
+    recordFailureForBucket(
+      buildIpBucketKey(clientIp, 'recover'),
+      'ip',
+      RECOVERY_IP_MAX_FAILED_ATTEMPTS
+    ),
+    recordFailureForBucket(
+      RECOVERY_GLOBAL_BUCKET_KEY,
+      'account',
+      RECOVERY_GLOBAL_MAX_FAILED_ATTEMPTS
+    ),
+  ]);
+
+  const retryAfterSeconds = Math.max(ipRetry, globalRetry);
+  return {
+    allowed: retryAfterSeconds === 0,
+    retryAfterSeconds,
+  };
+}
+
+export async function clearRecoveryRateLimit(clientIp: string): Promise<void> {
+  const sql = getSql();
+  await Promise.all([
+    sql.query(`DELETE FROM auth_rate_limits WHERE bucket_key = $1`, [
+      buildIpBucketKey(clientIp, 'recover'),
+    ]),
+    sql.query(`DELETE FROM auth_rate_limits WHERE bucket_key = $1`, [RECOVERY_GLOBAL_BUCKET_KEY]),
+  ]);
+}
+
 export function getClientIp(req: IncomingMessage): string {
   const forwarded = req.headers['x-forwarded-for'];
   if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
@@ -507,24 +583,47 @@ export function getClientIp(req: IncomingMessage): string {
 }
 
 export function isSameOriginRequest(req: IncomingMessage): boolean {
-  const originHeader = req.headers.origin;
-  if (!originHeader) {
-    return true;
+  const fetchSiteHeader = req.headers['sec-fetch-site'];
+  const fetchSite = (Array.isArray(fetchSiteHeader) ? fetchSiteHeader[0] : fetchSiteHeader)
+    ?.trim()
+    .toLowerCase();
+  if (fetchSite === 'cross-site') {
+    return false;
   }
 
-  const originValue = Array.isArray(originHeader) ? originHeader[0] : originHeader;
   const hostHeader = req.headers['x-forwarded-host'] ?? req.headers.host;
-  const expectedHost = (Array.isArray(hostHeader) ? hostHeader[0] : hostHeader)?.trim();
-  if (!expectedHost) {
-    return false;
+  const rawHost = Array.isArray(hostHeader) ? hostHeader[0] : hostHeader;
+  const expectedHost = rawHost?.split(',')[0]?.trim().toLowerCase();
+
+  const originHeader = req.headers.origin;
+  if (originHeader) {
+    if (!expectedHost) {
+      return false;
+    }
+    const originValue = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+    try {
+      const parsedOrigin = new URL(originValue);
+      return parsedOrigin.host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
   }
 
-  try {
-    const parsedOrigin = new URL(originValue);
-    return parsedOrigin.host === expectedHost;
-  } catch {
-    return false;
+  const refererHeader = req.headers.referer;
+  if (refererHeader) {
+    if (!expectedHost) {
+      return false;
+    }
+    const refererValue = Array.isArray(refererHeader) ? refererHeader[0] : refererHeader;
+    try {
+      const parsedReferer = new URL(refererValue);
+      return parsedReferer.host.toLowerCase() === expectedHost;
+    } catch {
+      return false;
+    }
   }
+
+  return true;
 }
 
 export function sendJson(
