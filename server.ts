@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -67,6 +67,8 @@ async function startServer(): Promise<void> {
     sendApiErrorJson(res, 404, 'API endpoint not found.');
   });
 
+  const httpServer = createHttpServer(app);
+
   if (process.env.NODE_ENV === 'production') {
     const distDir = path.resolve(__dirname, 'dist');
     app.use(express.static(distDir));
@@ -75,9 +77,12 @@ async function startServer(): Promise<void> {
     });
   } else {
     const { createServer: createViteServer } = await import('vite');
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
+        hmr: !hmrDisabled,
+        ws: hmrDisabled ? false : { server: httpServer },
         fs: {
           deny: ['.env', '.env.*', path.resolve(__dirname, 'api')],
         },
@@ -87,7 +92,7 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   }
 
-  app.listen(PORT, HOST, () => {
+  httpServer.listen(PORT, HOST, () => {
     console.log(`PATHWEAVE server listening on http://${HOST}:${PORT}`);
   });
 }
