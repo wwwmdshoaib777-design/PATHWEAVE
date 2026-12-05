@@ -30,7 +30,7 @@ const PathweaveRouter: React.FC = () => {
     );
   }
 
-  const canAccessTeacherPortal = role === 'teacher' && authUser?.role === 'teacher';
+  const canAccessTeacherPortal = role === 'teacher';
 
   const renderContent = () => {
     if (!canAccessTeacherPortal) {

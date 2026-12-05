@@ -261,18 +261,19 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </button>
         )}
 
-        {authUser?.role === 'teacher' && (
-          <button
-            type="button"
-            onClick={() => switchRole(role === 'student' ? 'teacher' : 'student')}
-            className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap"
-          >
-            <ArrowLeftRight className="h-3.5 w-3.5 text-teal-700 shrink-0" aria-hidden="true" />
-            <span className="truncate">
-              {role === 'student' ? messages.switchToTeacher : messages.switchToStudent}
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => {
+            setMobileMenuOpen(false);
+            switchRole(role === 'student' ? 'teacher' : 'student');
+          }}
+          className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap"
+        >
+          <ArrowLeftRight className="h-3.5 w-3.5 text-teal-700 shrink-0" aria-hidden="true" />
+          <span className="truncate">
+            {role === 'student' ? messages.switchToTeacher : messages.switchToStudent}
+          </span>
+        </button>
       </div>
     </div>
   );
@@ -390,22 +391,19 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               </button>
             )}
 
-            {/* Primary Role Switch Action (teachers only) */}
-            {authUser?.role === 'teacher' && (
-              <button
-                type="button"
-                onClick={() => switchRole(role === 'student' ? 'teacher' : 'student')}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="hidden md:inline">
-                  {role === 'student' ? messages.switchToTeacher : messages.switchToStudent}
-                </span>
-                <span className="md:hidden">
-                  {role === 'student' ? 'Teacher' : 'Student'}
-                </span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => switchRole(role === 'student' ? 'teacher' : 'student')}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden md:inline">
+                {role === 'student' ? messages.switchToTeacher : messages.switchToStudent}
+              </span>
+              <span className="md:hidden">
+                {role === 'student' ? 'Teacher' : 'Student'}
+              </span>
+            </button>
           </div>
         </header>
 

@@ -514,7 +514,6 @@ export const SettingsView: React.FC = () => {
               Active profile: <span className="font-medium text-slate-900">{profile.name}</span> ·{' '}
               {profile.schoolName} · {profile.gradeOrSubject}
             </p>
-            {authUser?.role === 'teacher' ? (
               <div className="mt-4 flex flex-wrap gap-3">
                 <button
                   type="button"
@@ -539,25 +538,6 @@ export const SettingsView: React.FC = () => {
                   {messages.studentPortal}
                 </button>
               </div>
-            ) : authUser?.role === 'student' ? (
-              <p className="mt-3 text-xs text-slate-600">
-                Your account is registered as a Student. Teacher features are restricted to Teacher
-                accounts. Use <strong>Logout</strong> above to switch accounts.
-              </p>
-            ) : (
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <p className="text-xs text-slate-600">
-                  Sign in with a Teacher account to access the Teacher Dashboard.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => openAuthModal('login')}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-                >
-                  Sign In
-                </button>
-              </div>
-            )}
           </div>
         </div>
       </section>

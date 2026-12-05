@@ -655,10 +655,6 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const switchRole = useCallback(
     async (nextRole: UserRole) => {
-      if (nextRole === 'teacher' && authUser?.role !== 'teacher') {
-        openAuthModal('login');
-        return;
-      }
       setRole(nextRole);
       setActiveLessonId(null);
       setActiveQuizId(null);
@@ -666,7 +662,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       setSelectedTeacherStudentId(null);
       await roleService.saveRolePreference(nextRole);
     },
-    [authUser?.role, openAuthModal]
+    []
   );
 
   const switchActiveStudent = useCallback(

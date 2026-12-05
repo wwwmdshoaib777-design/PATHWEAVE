@@ -29,6 +29,8 @@ export const TeacherDashboardView: React.FC = () => {
     network,
     setTeacherTab,
     openStudentProfile,
+    authUser,
+    openAuthModal,
   } = usePathweave();
 
   const liveAdaptiveStudents = teacherAdaptiveOverview.studentRows.filter(
@@ -60,6 +62,21 @@ export const TeacherDashboardView: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      {authUser?.role !== 'teacher' && (
+        <div className="rounded-xl border border-teal-200 bg-teal-50 p-4 text-xs text-teal-900 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+          <span>
+            <strong>Demo Teacher Mode:</strong> Viewing sample demo statistics and student roster. Sign in with a Teacher account for live student management.
+          </span>
+          <button
+            type="button"
+            onClick={() => openAuthModal('login')}
+            className="rounded-lg bg-teal-700 px-3 py-1.5 font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+          >
+            Teacher Sign In
+          </button>
+        </div>
+      )}
+
       {/* Teacher Profile Header */}
       <section className="rounded-xl border border-slate-200 bg-white p-6">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
