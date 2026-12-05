@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,11 +18,12 @@ import {
 } from '../../modules/packets/packetService';
 import { MAX_PACKET_BYTES } from '../../modules/packets/packetValidation';
 import { LearningPacket } from '../../types/domain';
+import { PeerTransferPanel } from './PeerTransferPanel';
 
 interface PacketFileModalProps {
   open: boolean;
   onClose: () => void;
-  initialMode?: 'import' | 'export';
+  initialMode?: 'import' | 'export' | 'p2p';
 }
 
 function formatByteSize(bytes: number): string {
@@ -41,7 +42,7 @@ export const PacketFileModal: React.FC<PacketFileModalProps> = ({
     usePathweave();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const [mode, setMode] = useState<'import' | 'export'>(initialMode);
+  const [mode, setMode] = useState<'import' | 'export' | 'p2p'>(initialMode);
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
   const [inspecting, setInspecting] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -51,6 +52,12 @@ export const PacketFileModal: React.FC<PacketFileModalProps> = ({
   const [preview, setPreview] = useState<PacketImportPreview | null>(null);
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
   const [importResult, setImportResult] = useState<PacketImportResult | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setMode(initialMode);
+    }
+  }, [initialMode, open]);
 
   if (!open) {
     return null;
@@ -183,7 +190,7 @@ export const PacketFileModal: React.FC<PacketFileModalProps> = ({
           </button>
         </div>
 
-        <div className="border-b border-slate-200 bg-slate-50 px-5 py-2.5 flex items-center gap-2">
+        <div className="border-b border-slate-200 bg-slate-50 px-5 py-2.5 flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
@@ -196,7 +203,7 @@ export const PacketFileModal: React.FC<PacketFileModalProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Import Packet (.pathweave.json)
+            Import File
           </button>
           <button
             type="button"
@@ -210,12 +217,26 @@ export const PacketFileModal: React.FC<PacketFileModalProps> = ({
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            Export Verified Packet ({learningPackets.length})
+            Export File ({learningPackets.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMode('p2p');
+              setErrorMessage(null);
+            }}
+            className={`min-h-[34px] rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+              mode === 'p2p'
+                ? 'bg-white text-teal-800 shadow-sm border border-slate-200'
+                : 'text-slate-600 hover:text-slate-900'
+            }`}
+          >
+            Nearby P2P (WebRTC)
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          {errorMessage && (
+          {errorMessage && mode !== 'p2p' && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 flex items-start gap-2.5">
               <ShieldAlert className="h-4 w-4 text-red-700 shrink-0 mt-0.5" aria-hidden="true" />
               <div>
@@ -225,7 +246,9 @@ export const PacketFileModal: React.FC<PacketFileModalProps> = ({
             </div>
           )}
 
-          {mode === 'import' ? (
+          {mode === 'p2p' ? (
+            <PeerTransferPanel />
+          ) : mode === 'import' ? (
             <>
               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-5 text-center">
                 <FileUp className="mx-auto h-6 w-6 text-teal-700" aria-hidden="true" />
@@ -433,7 +456,11 @@ export const PacketFileModal: React.FC<PacketFileModalProps> = ({
                       </div>
                       <div className="text-xs text-slate-500 tabular-nums">
                         {packet.lessonIds.length} lessons · v{packet.version}
-                        {packet.receivedVia === 'file_import' ? ' · Imported' : ''}
+                        {packet.receivedVia === 'p2p_webrtc'
+                          ? ' · Received via P2P'
+                          : packet.receivedVia === 'file_import'
+                            ? ' · Imported'
+                            : ''}
                       </div>
                     </div>
                     <button
