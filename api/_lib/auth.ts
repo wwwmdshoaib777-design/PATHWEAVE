@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { getSql } from './db';
+import { getSql } from './db.js';
 
 export type AuthUserRole = 'student' | 'teacher';
 export type AuthLanguageCode = 'en' | 'kn' | 'hi';

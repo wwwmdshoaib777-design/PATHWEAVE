@@ -5,8 +5,8 @@ import {
   isSameOriginRequest,
   revokeSessionByToken,
   sendJson,
-} from '../_lib/auth';
-import { DatabaseConfigError, ensureAuthSchema } from '../_lib/db';
+} from '../_lib/auth.js';
+import { DatabaseConfigError, ensureAuthSchema } from '../_lib/db.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'POST') {

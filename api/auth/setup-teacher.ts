@@ -16,14 +16,14 @@ import {
   recordFailedBootstrapAttempt,
   sendJson,
   timingSafeSecretMatch,
-} from '../_lib/auth';
+} from '../_lib/auth.js';
 import {
   DatabaseConfigError,
   ensureAuthSchema,
   getSql,
   isDatabaseUniqueViolation,
   TEACHER_SETUP_LOCK_KEY,
-} from '../_lib/db';
+} from '../_lib/db.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'POST') {
@@ -56,14 +56,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const clientIp = getClientIp(req);
-  const rateStatus = await checkBootstrapRateLimit(clientIp);
-  if (!rateStatus.allowed) {
-    sendJson(
-      res,
-      429,
-      { error: 'Too many setup attempts. Please wait a few minutes and try again.' },
-      { 'Retry-After': String(rateStatus.retryAfterSeconds) }
-    );
+  try {
+    const rateStatus = await checkBootstrapRateLimit(clientIp);
+    if (!rateStatus.allowed) {
+      sendJson(
+        res,
+        429,
+        { error: 'Too many setup attempts. Please wait a few minutes and try again.' },
+        { 'Retry-After': String(rateStatus.retryAfterSeconds) }
+      );
+      return;
+    }
+  } catch {
+    sendJson(res, 500, { error: 'Unable to verify setup rate limit.' });
     return;
   }
 
@@ -78,15 +83,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     typeof body.bootstrapCode === 'string' ? body.bootstrapCode.trim() : '';
 
   if (!providedBootstrap || !timingSafeSecretMatch(providedBootstrap, configuredBootstrapCode)) {
-    const failedStatus = await recordFailedBootstrapAttempt(clientIp);
-    if (!failedStatus.allowed) {
-      sendJson(
-        res,
-        429,
-        { error: 'Too many setup attempts. Please wait a few minutes and try again.' },
-        { 'Retry-After': String(failedStatus.retryAfterSeconds) }
-      );
-      return;
+    try {
+      const failedStatus = await recordFailedBootstrapAttempt(clientIp);
+      if (!failedStatus.allowed) {
+        sendJson(
+          res,
+          429,
+          { error: 'Too many setup attempts. Please wait a few minutes and try again.' },
+          { 'Retry-After': String(failedStatus.retryAfterSeconds) }
+        );
+        return;
+      }
+    } catch {
+      // Do not crash with unhandled rejection if rate-limit write fails on invalid code
     }
     sendJson(res, 403, { error: 'Invalid bootstrap authorization code.' });
     return;

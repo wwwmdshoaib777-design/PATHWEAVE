@@ -13,8 +13,8 @@ import {
   recordFailedLoginAttempt,
   sendJson,
   verifySecret,
-} from '../_lib/auth';
-import { DatabaseConfigError, ensureAuthSchema, getSql } from '../_lib/db';
+} from '../_lib/auth.js';
+import { DatabaseConfigError, ensureAuthSchema, getSql } from '../_lib/db.js';
 
 const GENERIC_INVALID_CREDENTIALS_MESSAGE = 'Invalid login code or passcode.';
 
@@ -63,18 +63,19 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const clientIp = getClientIp(req);
-  const rateLimit = await checkLoginRateLimit(normalizedLoginCode, clientIp);
-  if (!rateLimit.allowed) {
-    sendJson(
-      res,
-      429,
-      { error: 'Too many failed login attempts. Please wait a few minutes and try again.' },
-      { 'Retry-After': String(rateLimit.retryAfterSeconds) }
-    );
-    return;
-  }
 
   try {
+    const rateLimit = await checkLoginRateLimit(normalizedLoginCode, clientIp);
+    if (!rateLimit.allowed) {
+      sendJson(
+        res,
+        429,
+        { error: 'Too many failed login attempts. Please wait a few minutes and try again.' },
+        { 'Retry-After': String(rateLimit.retryAfterSeconds) }
+      );
+      return;
+    }
+
     const sql = getSql();
     const rows = await sql.query(
       `

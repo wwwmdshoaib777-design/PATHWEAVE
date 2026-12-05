@@ -1,10 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson, verifySessionRequest } from '../_lib/auth';
-import { DatabaseConfigError, ensureAuthSchema, getSql } from '../_lib/db';
+import { extractSessionToken, sendJson, verifySessionRequest } from '../_lib/auth.js';
+import { DatabaseConfigError, ensureAuthSchema, getSql } from '../_lib/db.js';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'GET') {
     sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'GET' });
+    return;
+  }
+
+  if (!extractSessionToken(req)) {
+    sendJson(res, 401, { error: 'Authentication required.' });
     return;
   }
 
