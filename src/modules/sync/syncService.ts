@@ -343,6 +343,28 @@ class SyncService {
       attemptedAt,
     };
   }
+
+  async fetchTeacherSynchronizedData(): Promise<{
+    quizAttempts: any[];
+    lessonProgress: any[];
+    topicProgress: any[];
+    adaptiveRecommendations: any[];
+  } | null> {
+    try {
+      const response = await fetch('/api/sync', {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) {
+        return null;
+      }
+      const data = await response.json();
+      return data;
+    } catch {
+      return null;
+    }
+  }
 }
 
 export const syncService = new SyncService();

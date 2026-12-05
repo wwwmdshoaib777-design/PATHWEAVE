@@ -337,6 +337,37 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         const list = await authService.listTeacherStudents();
         setManagedStudents(list);
         await Promise.all(list.map((s) => roleService.upsertManagedStudentMetadata(s)));
+
+        if (authUser?.role === 'teacher' || list.length > 0) {
+          const syncData = await syncService.fetchTeacherSynchronizedData();
+          if (syncData) {
+            const adapter = await storageService.getAdapter();
+            if (Array.isArray(syncData.quizAttempts)) {
+              for (const qa of syncData.quizAttempts) {
+                await adapter.put('quizAttempts', qa.id, qa);
+              }
+            }
+            if (Array.isArray(syncData.lessonProgress)) {
+              for (const lp of syncData.lessonProgress) {
+                const lpKey = `${lp.studentId}_${lp.lessonId}`;
+                await adapter.put('progress', lpKey, lp);
+              }
+            }
+            if (Array.isArray(syncData.topicProgress)) {
+              for (const tp of syncData.topicProgress) {
+                const tpKey = `${tp.studentId}_${tp.topicKey}`;
+                await adapter.put('topicProgress', tpKey, tp);
+              }
+            }
+            if (Array.isArray(syncData.adaptiveRecommendations)) {
+              for (const ar of syncData.adaptiveRecommendations) {
+                const arKey = `${ar.studentId}_${ar.topicKey}`;
+                await adapter.put('adaptiveRecommendations', arKey, ar);
+              }
+            }
+          }
+        }
+
         await refreshData(activeStudentIdForRefresh);
       } catch (err) {
         if (err instanceof AuthApiError && err.status === 401) {
@@ -352,7 +383,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setManagedStudentsLoading(false);
       }
     },
-    [refreshData]
+    [authUser?.role, refreshData]
   );
 
   useEffect(() => {
