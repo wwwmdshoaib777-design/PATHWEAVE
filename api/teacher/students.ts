@@ -83,6 +83,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           SELECT
             id,
             login_code,
+            email,
+            phone,
             display_name,
             role,
             grade,
@@ -179,6 +181,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             RETURNING
               id,
               login_code,
+              email,
+              phone,
               display_name,
               role,
               grade,
@@ -245,6 +249,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           RETURNING
             id,
             login_code,
+            email,
+            phone,
             display_name,
             role,
             grade,
@@ -295,6 +301,8 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           RETURNING
             id,
             login_code,
+            email,
+            phone,
             display_name,
             role,
             grade,

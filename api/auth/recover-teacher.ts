@@ -177,7 +177,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
             WHERE id = ${teacherId}
               AND role = 'teacher'
               AND is_active = TRUE
-            RETURNING id, login_code, display_name, role, grade, preferred_language, teacher_id, created_at
+            RETURNING id, login_code, email, phone, display_name, role, grade, preferred_language, teacher_id, created_at
           `,
           txn`
             UPDATE sessions

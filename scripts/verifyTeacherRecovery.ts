@@ -67,6 +67,7 @@ class InMemoryAuthSql {
     if (
       q.startsWith('SELECT pg_advisory_xact_lock') ||
       q.startsWith('CREATE TABLE IF NOT EXISTS') ||
+      q.startsWith('ALTER TABLE users ADD COLUMN IF NOT EXISTS') ||
       q.startsWith('CREATE UNIQUE INDEX IF NOT EXISTS') ||
       q.startsWith('CREATE INDEX IF NOT EXISTS')
     ) {

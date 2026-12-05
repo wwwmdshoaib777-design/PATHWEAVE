@@ -51,6 +51,18 @@ export function isDatabaseUniqueViolation(error: unknown): boolean {
   return pgCode === '23505';
 }
 
+export function getDatabaseConstraintName(error: unknown): string {
+  if (!error || typeof error !== 'object') {
+    return '';
+  }
+  const constraint = (error as { constraint?: unknown }).constraint;
+  if (typeof constraint === 'string') {
+    return constraint.toLowerCase();
+  }
+  const message = (error as { message?: unknown }).message;
+  return typeof message === 'string' ? message.toLowerCase() : '';
+}
+
 export async function ensureAuthSchema(): Promise<void> {
   if (schemaReadyPromise) {
     return schemaReadyPromise;
@@ -78,6 +90,24 @@ export async function ensureAuthSchema(): Promise<void> {
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             CONSTRAINT users_login_code_normalized_chk CHECK (login_code = UPPER(BTRIM(login_code)))
           )
+        `,
+        txn`
+          ALTER TABLE users
+          ADD COLUMN IF NOT EXISTS email TEXT NULL
+        `,
+        txn`
+          ALTER TABLE users
+          ADD COLUMN IF NOT EXISTS phone TEXT NULL
+        `,
+        txn`
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower
+          ON users (LOWER(email))
+          WHERE email IS NOT NULL
+        `,
+        txn`
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_unique
+          ON users (phone)
+          WHERE phone IS NOT NULL
         `,
         txn`
           CREATE UNIQUE INDEX IF NOT EXISTS idx_users_single_initial_teacher

@@ -20,7 +20,7 @@ import { TeacherStudentsView } from './components/teacher/TeacherStudentsView';
 import { TeacherSyncView } from './components/teacher/TeacherSyncView';
 
 const PathweaveRouter: React.FC = () => {
-  const { ready, role, studentTab, teacherTab } = usePathweave();
+  const { ready, role, authUser, studentTab, teacherTab } = usePathweave();
 
   if (!ready) {
     return (
@@ -30,8 +30,10 @@ const PathweaveRouter: React.FC = () => {
     );
   }
 
+  const canAccessTeacherPortal = role === 'teacher' && authUser?.role === 'teacher';
+
   const renderContent = () => {
-    if (role === 'student') {
+    if (!canAccessTeacherPortal) {
       switch (studentTab) {
         case 'dashboard':
           return <StudentDashboardView />;

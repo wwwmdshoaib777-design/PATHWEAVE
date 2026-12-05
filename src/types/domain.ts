@@ -19,11 +19,15 @@ export interface UserProfile {
   gradeOrSubject: string;
   preferredLanguage: LanguageCode;
   loginCode?: string;
+  email?: string | null;
+  phone?: string | null;
 }
 
 export interface AuthUser {
   id: string;
   loginCode: string;
+  email?: string | null;
+  phone?: string | null;
   name: string;
   role: UserRole;
   grade: number | null;

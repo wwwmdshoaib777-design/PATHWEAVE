@@ -8,7 +8,7 @@ import {
   getClientIp,
   isSameOriginRequest,
   mapDbUserToSafeProfile,
-  normalizeLoginCode,
+  parseLoginIdentifier,
   readJsonBody,
   recordFailedLoginAttempt,
   sendJson,
@@ -16,7 +16,7 @@ import {
 } from '../_lib/auth.js';
 import { DatabaseConfigError, ensureAuthSchema, getSql } from '../_lib/db.js';
 
-const GENERIC_INVALID_CREDENTIALS_MESSAGE = 'Invalid login code or passcode.';
+const GENERIC_INVALID_CREDENTIALS_MESSAGE = 'Invalid email, phone number, or password.';
 
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   if (req.method !== 'POST') {
@@ -36,7 +36,17 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   }
 
   const body = bodyResult.data;
-  const normalizedLoginCode = normalizeLoginCode(body.loginCode);
+  const rawIdentifier =
+    typeof body.identifier === 'string' && body.identifier.trim().length > 0
+      ? body.identifier
+      : typeof body.email === 'string' && body.email.trim().length > 0
+        ? body.email
+        : typeof body.phone === 'string' && body.phone.trim().length > 0
+          ? body.phone
+          : typeof body.loginCode === 'string'
+            ? body.loginCode
+            : '';
+
   const rawSecret =
     typeof body.password === 'string'
       ? body.password
@@ -46,10 +56,28 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
           ? body.pin
           : '';
 
-  if (!normalizedLoginCode || normalizedLoginCode.length > 64 || !rawSecret || rawSecret.length > 128) {
-    sendJson(res, 400, { error: 'Login code and passcode are required.' });
+  const rawExpectedRole = body.expectedRole ?? body.role;
+  let expectedRole: 'student' | 'teacher' | null = null;
+  if (rawExpectedRole !== undefined && rawExpectedRole !== null && rawExpectedRole !== '') {
+    if (rawExpectedRole !== 'student' && rawExpectedRole !== 'teacher') {
+      sendJson(res, 400, { error: 'Invalid role specified. Choose Student or Teacher.' });
+      return;
+    }
+    expectedRole = rawExpectedRole;
+  }
+
+  const trimmedIdentifier = rawIdentifier.trim();
+  if (!trimmedIdentifier || trimmedIdentifier.length > 254 || !rawSecret || rawSecret.length > 128) {
+    sendJson(res, 400, { error: 'Email or phone number and password are required.' });
     return;
   }
+
+  const parsedIdentifier = parseLoginIdentifier(trimmedIdentifier);
+  const rateLimitKey = parsedIdentifier
+    ? parsedIdentifier.kind === 'login_code'
+      ? parsedIdentifier.value
+      : `${parsedIdentifier.kind}:${parsedIdentifier.value}`
+    : `raw:${trimmedIdentifier.toLowerCase()}`;
 
   try {
     await ensureAuthSchema();
@@ -65,7 +93,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   const clientIp = getClientIp(req);
 
   try {
-    const rateLimit = await checkLoginRateLimit(normalizedLoginCode, clientIp);
+    const rateLimit = await checkLoginRateLimit(rateLimitKey, clientIp);
     if (!rateLimit.allowed) {
       sendJson(
         res,
@@ -77,30 +105,82 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
     }
 
     const sql = getSql();
-    const rows = await sql.query(
-      `
-        SELECT
-          id,
-          login_code,
-          display_name,
-          role,
-          grade,
-          preferred_language,
-          teacher_id,
-          password_hash,
-          is_active,
-          created_at
-        FROM users
-        WHERE login_code = $1
-        LIMIT 1
-      `,
-      [normalizedLoginCode]
-    );
+    let userRow: Record<string, unknown> | undefined;
 
-    const userRow = rows[0];
+    if (parsedIdentifier?.kind === 'email') {
+      const rows = await sql.query(
+        `
+          SELECT
+            id,
+            login_code,
+            email,
+            phone,
+            display_name,
+            role,
+            grade,
+            preferred_language,
+            teacher_id,
+            password_hash,
+            is_active,
+            created_at
+          FROM users
+          WHERE LOWER(email) = $1
+          LIMIT 1
+        `,
+        [parsedIdentifier.value]
+      );
+      userRow = rows[0];
+    } else if (parsedIdentifier?.kind === 'phone') {
+      const rows = await sql.query(
+        `
+          SELECT
+            id,
+            login_code,
+            email,
+            phone,
+            display_name,
+            role,
+            grade,
+            preferred_language,
+            teacher_id,
+            password_hash,
+            is_active,
+            created_at
+          FROM users
+          WHERE phone = $1
+          LIMIT 1
+        `,
+        [parsedIdentifier.value]
+      );
+      userRow = rows[0];
+    } else if (parsedIdentifier?.kind === 'login_code') {
+      const rows = await sql.query(
+        `
+          SELECT
+            id,
+            login_code,
+            email,
+            phone,
+            display_name,
+            role,
+            grade,
+            preferred_language,
+            teacher_id,
+            password_hash,
+            is_active,
+            created_at
+          FROM users
+          WHERE login_code = $1
+          LIMIT 1
+        `,
+        [parsedIdentifier.value]
+      );
+      userRow = rows[0];
+    }
+
     if (!userRow || userRow.is_active !== true || typeof userRow.password_hash !== 'string') {
       await dummyVerifySecret(rawSecret);
-      const postFailure = await recordFailedLoginAttempt(normalizedLoginCode, clientIp);
+      const postFailure = await recordFailedLoginAttempt(rateLimitKey, clientIp);
       if (!postFailure.allowed) {
         sendJson(
           res,
@@ -116,7 +196,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
 
     const passwordMatched = await verifySecret(rawSecret, userRow.password_hash);
     if (!passwordMatched) {
-      const postFailure = await recordFailedLoginAttempt(normalizedLoginCode, clientIp);
+      const postFailure = await recordFailedLoginAttempt(rateLimitKey, clientIp);
       if (!postFailure.allowed) {
         sendJson(
           res,
@@ -130,7 +210,20 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       return;
     }
 
-    await clearAccountRateLimit(normalizedLoginCode);
+    await clearAccountRateLimit(rateLimitKey);
+
+    // Check optional expectedRole ONLY AFTER password verification so attackers cannot enumerate roles
+    const actualRole = userRow.role === 'teacher' ? 'teacher' : 'student';
+    if (expectedRole && actualRole !== expectedRole) {
+      sendJson(res, 403, {
+        error:
+          actualRole === 'teacher'
+            ? 'This account is registered as a Teacher. Switch role to Teacher and sign in again.'
+            : 'This account is registered as a Student. Switch role to Student and sign in again.',
+      });
+      return;
+    }
+
     const { rawToken, expiresAt } = await createSession(String(userRow.id));
 
     sendJson(

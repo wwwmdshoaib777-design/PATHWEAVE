@@ -19,7 +19,26 @@ export interface ProvisionStudentInput {
   loginCode?: string;
 }
 
-export type AuthModalMode = 'login' | 'setup' | 'recover';
+export interface RegisterAccountInput {
+  name: string;
+  identifier: string;
+  password: string;
+  confirmPassword: string;
+  role: 'student' | 'teacher';
+  grade?: number;
+  preferredLanguage?: LanguageCode;
+}
+
+export interface LinkContactInput {
+  currentPassword: string;
+  identifier?: string;
+  email?: string;
+  phone?: string;
+  newPassword?: string;
+  confirmNewPassword?: string;
+}
+
+export type AuthModalMode = 'login' | 'register' | 'recover';
 
 export interface ProvisionedStudentResult {
   student: ManagedStudentAccount;
@@ -36,7 +55,7 @@ export interface TeacherRecoveryResult {
 export type SessionCheckResult =
   | { status: 'authenticated'; user: AuthUser; expiresAt: string }
   | { status: 'unauthenticated' }
-  | { status: 'unreachable' };
+  | { status: 'unreachable'; httpStatus?: number; reason?: string };
 
 export class AuthApiError extends Error {
   status: number;
@@ -55,10 +74,48 @@ function isJsonResponse(res: Response): boolean {
   return contentType.toLowerCase().includes('application/json');
 }
 
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === 'AbortError') ||
+    (error instanceof Error && error.name === 'AbortError')
+  );
+}
+
+function createNetworkError(error: unknown, offlineMessage: string): AuthApiError {
+  if (isAbortError(error)) {
+    return new AuthApiError('Authentication request timed out. Please try again.', 0);
+  }
+  return new AuthApiError(offlineMessage, 0);
+}
+
+function describeNonJsonResponse(status: number): string {
+  if (status === 401) {
+    return 'Authentication required. Please sign in again.';
+  }
+  if (status === 403) {
+    return 'Access denied by the authentication server (HTTP 403).';
+  }
+  if (status === 404) {
+    return 'This authentication endpoint was not found on the server (HTTP 404). The deployment may need to be updated.';
+  }
+  if (status === 405) {
+    return 'Request method is not supported by this authentication endpoint (HTTP 405).';
+  }
+  if (status >= 500) {
+    return `Authentication server error (HTTP ${status}). Please try again shortly.`;
+  }
+  if (status >= 200 && status < 300) {
+    return 'Authentication endpoint returned an unexpected non-JSON response. Ensure the API server is running.';
+  }
+  return `Authentication endpoint returned an unexpected response (HTTP ${status}).`;
+}
+
 function sanitizeCachedUser(user: AuthUser): AuthUser {
   return {
     id: String(user.id),
     loginCode: String(user.loginCode),
+    email: typeof user.email === 'string' && user.email.trim().length > 0 ? user.email.trim() : null,
+    phone: typeof user.phone === 'string' && user.phone.trim().length > 0 ? user.phone.trim() : null,
     name: String(user.name),
     role: user.role === 'teacher' ? 'teacher' : 'student',
     grade: typeof user.grade === 'number' ? user.grade : null,
@@ -74,9 +131,14 @@ function sanitizeCachedUser(user: AuthUser): AuthUser {
 async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const headers = new Headers(init.headers);
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json');
+  }
   try {
     return await fetch(url, {
       ...init,
+      headers,
       credentials: 'include',
       signal: controller.signal,
     });
@@ -90,10 +152,7 @@ async function parseErrorResponse(res: Response, fallbackMessage: string): Promi
   const retryAfterSeconds = retryHeader ? Number(retryHeader) : undefined;
 
   if (!isJsonResponse(res)) {
-    return new AuthApiError(
-      'Authentication server endpoint is unavailable in this environment.',
-      res.status
-    );
+    return new AuthApiError(describeNonJsonResponse(res.status), res.status);
   }
 
   const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
@@ -137,20 +196,33 @@ class AuthService {
     try {
       const res = await fetchWithTimeout('/api/auth/me', { method: 'GET' });
       if (!isJsonResponse(res)) {
-        return { status: 'unreachable' };
+        return {
+          status: 'unreachable',
+          httpStatus: res.status,
+          reason: describeNonJsonResponse(res.status),
+        };
       }
       if (res.status === 401) {
         return { status: 'unauthenticated' };
       }
       if (!res.ok) {
-        return { status: 'unreachable' };
+        const parsed = await parseErrorResponse(res, `Session check failed (HTTP ${res.status}).`);
+        return {
+          status: 'unreachable',
+          httpStatus: res.status,
+          reason: parsed.message,
+        };
       }
       const data = (await res.json().catch(() => null)) as {
         user?: AuthUser;
         expiresAt?: string;
       } | null;
       if (!data?.user || typeof data.user.id !== 'string') {
-        return { status: 'unreachable' };
+        return {
+          status: 'unreachable',
+          httpStatus: res.status,
+          reason: 'Server returned an incomplete session response.',
+        };
       }
       const cleanUser = sanitizeCachedUser(data.user);
       await this.saveCachedDisplayUser(cleanUser);
@@ -159,34 +231,120 @@ class AuthService {
         user: cleanUser,
         expiresAt: typeof data.expiresAt === 'string' ? data.expiresAt : '',
       };
-    } catch {
-      return { status: 'unreachable' };
+    } catch (error) {
+      return {
+        status: 'unreachable',
+        reason: isAbortError(error)
+          ? 'Session check timed out.'
+          : 'Unable to reach authentication server.',
+      };
     }
   }
 
-  async login(loginCode: string, passcode: string): Promise<{ user: AuthUser; expiresAt: string }> {
+  async login(
+    identifier: string,
+    password: string,
+    expectedRole?: 'student' | 'teacher'
+  ): Promise<{ user: AuthUser; expiresAt: string }> {
     let res: Response;
     try {
       res = await fetchWithTimeout('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          loginCode: loginCode.trim().toUpperCase(),
-          passcode,
+          identifier: identifier.trim(),
+          password,
+          ...(expectedRole ? { expectedRole } : {}),
         }),
       });
-    } catch {
-      throw new AuthApiError('Unable to reach authentication server. Check your internet connection.', 0);
+    } catch (error) {
+      throw createNetworkError(
+        error,
+        'Unable to reach authentication server. Check your internet connection.'
+      );
     }
 
     if (!res.ok || !isJsonResponse(res)) {
-      throw await parseErrorResponse(res, 'Sign-in failed. Please verify your login code and passcode.');
+      throw await parseErrorResponse(res, 'Sign-in failed. Check your email, phone number, and password.');
     }
 
     const data = (await res.json()) as { user: AuthUser; expiresAt: string };
     const cleanUser = sanitizeCachedUser(data.user);
     await this.saveCachedDisplayUser(cleanUser);
     return { user: cleanUser, expiresAt: data.expiresAt };
+  }
+
+  async register(
+    input: RegisterAccountInput
+  ): Promise<{ user: AuthUser; expiresAt: string }> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: input.name.trim(),
+          identifier: input.identifier.trim(),
+          password: input.password,
+          confirmPassword: input.confirmPassword,
+          role: input.role,
+          ...(input.role === 'student' && typeof input.grade === 'number'
+            ? { grade: input.grade }
+            : {}),
+          ...(input.preferredLanguage ? { preferredLanguage: input.preferredLanguage } : {}),
+        }),
+      });
+    } catch (error) {
+      throw createNetworkError(
+        error,
+        'Unable to reach authentication server. Check your internet connection.'
+      );
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Unable to create account right now.');
+    }
+
+    const data = (await res.json()) as { user: AuthUser; expiresAt: string };
+    const cleanUser = sanitizeCachedUser(data.user);
+    await this.saveCachedDisplayUser(cleanUser);
+    return { user: cleanUser, expiresAt: data.expiresAt };
+  }
+
+  async linkContact(
+    input: LinkContactInput
+  ): Promise<{ user: AuthUser; passwordUpdated: boolean }> {
+    let res: Response;
+    try {
+      res = await fetchWithTimeout('/api/auth/link-contact', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          currentPassword: input.currentPassword,
+          ...(input.identifier?.trim() ? { identifier: input.identifier.trim() } : {}),
+          ...(input.email?.trim() ? { email: input.email.trim() } : {}),
+          ...(input.phone?.trim() ? { phone: input.phone.trim() } : {}),
+          ...(input.newPassword ? { newPassword: input.newPassword } : {}),
+          ...(input.confirmNewPassword !== undefined
+            ? { confirmNewPassword: input.confirmNewPassword }
+            : {}),
+        }),
+      });
+    } catch (error) {
+      throw createNetworkError(
+        error,
+        'Unable to reach authentication server. Check your internet connection.'
+      );
+    }
+
+    if (!res.ok || !isJsonResponse(res)) {
+      throw await parseErrorResponse(res, 'Unable to update account contact details.');
+    }
+
+    const data = (await res.json()) as { user: AuthUser; passwordUpdated?: boolean };
+    const cleanUser = sanitizeCachedUser(data.user);
+    await this.saveCachedDisplayUser(cleanUser);
+    return { user: cleanUser, passwordUpdated: data.passwordUpdated === true };
   }
 
   async setupInitialTeacher(
@@ -205,8 +363,11 @@ class AuthService {
           preferredLanguage: input.preferredLanguage,
         }),
       });
-    } catch {
-      throw new AuthApiError('Unable to reach authentication server. Check your internet connection.', 0);
+    } catch (error) {
+      throw createNetworkError(
+        error,
+        'Unable to reach authentication server. Check your internet connection.'
+      );
     }
 
     if (!res.ok || !isJsonResponse(res)) {
@@ -233,8 +394,11 @@ class AuthService {
           bootstrapCode: bootstrapCode.trim(),
         }),
       });
-    } catch {
-      throw new AuthApiError('Unable to reach authentication server. Check your internet connection.', 0);
+    } catch (error) {
+      throw createNetworkError(
+        error,
+        'Unable to reach authentication server. Check your internet connection.'
+      );
     }
 
     if (!res.ok || !isJsonResponse(res)) {
@@ -283,8 +447,8 @@ class AuthService {
     let res: Response;
     try {
       res = await fetchWithTimeout('/api/teacher/students', { method: 'GET' });
-    } catch {
-      throw new AuthApiError('Unable to load student accounts while offline.', 0);
+    } catch (error) {
+      throw createNetworkError(error, 'Unable to load student accounts while offline.');
     }
 
     if (!res.ok || !isJsonResponse(res)) {
@@ -310,8 +474,8 @@ class AuthService {
             : {}),
         }),
       });
-    } catch {
-      throw new AuthApiError('Unable to reach server to create student account.', 0);
+    } catch (error) {
+      throw createNetworkError(error, 'Unable to reach server to create student account.');
     }
 
     if (!res.ok || !isJsonResponse(res)) {
@@ -336,8 +500,8 @@ class AuthService {
           action: 'reset_pin',
         }),
       });
-    } catch {
-      throw new AuthApiError('Unable to reach server to reset student PIN.', 0);
+    } catch (error) {
+      throw createNetworkError(error, 'Unable to reach server to reset student PIN.');
     }
 
     if (!res.ok || !isJsonResponse(res)) {
@@ -359,8 +523,8 @@ class AuthService {
           isActive,
         }),
       });
-    } catch {
-      throw new AuthApiError('Unable to reach server to update student status.', 0);
+    } catch (error) {
+      throw createNetworkError(error, 'Unable to reach server to update student status.');
     }
 
     if (!res.ok || !isJsonResponse(res)) {

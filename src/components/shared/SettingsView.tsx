@@ -7,8 +7,8 @@ import {
   Languages,
   LogIn,
   LogOut,
+  Mail,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
   UserCheck,
   UserPlus,
@@ -41,10 +41,70 @@ export const SettingsView: React.FC = () => {
     authUser,
     authStatus,
     openAuthModal,
+    linkAccountContact,
     logoutAccount,
   } = usePathweave();
 
   const [resetConfirmed, setResetConfirmed] = useState(false);
+  const [showLinkForm, setShowLinkForm] = useState(false);
+  const [linkContactValue, setLinkContactValue] = useState('');
+  const [linkCurrentPassword, setLinkCurrentPassword] = useState('');
+  const [linkNewPassword, setLinkNewPassword] = useState('');
+  const [linkConfirmPassword, setLinkConfirmPassword] = useState('');
+  const [linkSaving, setLinkSaving] = useState(false);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkSuccess, setLinkSuccess] = useState<string | null>(null);
+
+  const needsContactMigration = Boolean(authUser && !authUser.email && !authUser.phone);
+
+  const handleLinkContactSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (linkSaving || !authUser) return;
+    const trimmedContact = linkContactValue.trim();
+    if (!trimmedContact && !linkNewPassword) {
+      setLinkError('Enter an email address, mobile phone number, or a new password.');
+      return;
+    }
+    if (!linkCurrentPassword) {
+      setLinkError('Enter your current password or PIN to confirm.');
+      return;
+    }
+    if (linkNewPassword && linkNewPassword.length < 8) {
+      setLinkError('New password must be at least 8 characters.');
+      return;
+    }
+    if (linkNewPassword && linkNewPassword !== linkConfirmPassword) {
+      setLinkError('New passwords do not match.');
+      return;
+    }
+
+    setLinkSaving(true);
+    setLinkError(null);
+    setLinkSuccess(null);
+    try {
+      const result = await linkAccountContact({
+        currentPassword: linkCurrentPassword,
+        ...(trimmedContact ? { identifier: trimmedContact } : {}),
+        ...(linkNewPassword
+          ? { newPassword: linkNewPassword, confirmNewPassword: linkConfirmPassword }
+          : {}),
+      });
+      setLinkContactValue('');
+      setLinkCurrentPassword('');
+      setLinkNewPassword('');
+      setLinkConfirmPassword('');
+      setShowLinkForm(false);
+      setLinkSuccess(
+        result.passwordUpdated
+          ? 'Account contact details and password updated. You can now sign in with your email/phone and new password.'
+          : 'Account contact details linked. Your existing data and progress are unchanged.'
+      );
+    } catch (err) {
+      setLinkError(err instanceof Error ? err.message : 'Unable to update account details.');
+    } finally {
+      setLinkSaving(false);
+    }
+  };
   const [resetMessage, setResetMessage] = useState<string | null>(null);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showQaTestPanel, setShowQaTestPanel] = useState<boolean>(
@@ -195,47 +255,110 @@ export const SettingsView: React.FC = () => {
               <div className="mt-1 space-y-1 text-sm text-slate-600">
                 <p>
                   Signed in as <span className="font-semibold text-slate-900">{authUser.name}</span>{' '}
-                  (<span className="font-mono text-xs text-slate-800">{authUser.loginCode}</span>) ·{' '}
-                  <span className="capitalize">{authUser.role}</span>
+                  · <span className="capitalize">{authUser.role}</span>
                   {authUser.grade ? ` · Grade ${authUser.grade}` : ''}
+                </p>
+                <p className="text-xs text-slate-600">
+                  {authUser.email && (
+                    <>
+                      Email: <span className="font-medium text-slate-800">{authUser.email}</span>
+                      {authUser.phone ? ' · ' : ''}
+                    </>
+                  )}
+                  {authUser.phone && (
+                    <>
+                      Phone: <span className="font-medium text-slate-800">{authUser.phone}</span>
+                    </>
+                  )}
+                  {!authUser.email && !authUser.phone && (
+                    <>
+                      Legacy Login Code:{' '}
+                      <span className="font-mono font-medium text-slate-800">
+                        {authUser.loginCode}
+                      </span>
+                    </>
+                  )}
                 </p>
                 <p className="text-xs text-slate-500">
                   Status:{' '}
                   <span className="font-medium text-slate-700">
                     {authStatus === 'authenticated'
-                      ? 'Verified server session (HttpOnly cookie)'
-                      : 'Cached offline display profile (sign in online to verify server actions)'}
+                      ? 'Verified server session'
+                      : 'Cached offline session (reconnect to sync or edit account)'}
                   </span>
                 </p>
               </div>
             ) : (
               <p className="mt-1 text-sm text-slate-600">
-                Using local offline mode. Sign in with a teacher password or teacher-issued student
-                login code and 6-digit PIN, or run one-time initial teacher setup.
+                Using offline student lessons locally. Sign in or create an account with your email
+                address or mobile phone number to sync progress or access the Teacher Dashboard.
               </p>
             )}
             <p className="mt-2 text-xs text-slate-500">
-              Session tokens and PIN hashes are never stored in IndexedDB or localStorage. Cached
-              offline profiles store display metadata only.
+              Passwords and session tokens are never stored in browser storage.
             </p>
+
+            {linkSuccess && (
+              <div
+                role="status"
+                className="mt-3 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-xs font-medium text-teal-900"
+              >
+                {linkSuccess}
+              </div>
+            )}
+
+            {needsContactMigration && authStatus === 'authenticated' && !showLinkForm && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                <span>
+                  This existing account uses a login code. Link an email address or mobile phone
+                  number so you can sign in normally without losing any data.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowLinkForm(true);
+                    setLinkError(null);
+                    setLinkSuccess(null);
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-slate-900 px-3 py-1 text-xs font-semibold text-white hover:bg-slate-800 shrink-0"
+                >
+                  <Mail className="h-3.5 w-3.5" aria-hidden="true" />
+                  Link Email or Phone
+                </button>
+              </div>
+            )}
+
             <div className="mt-4 flex flex-wrap gap-3">
               {authUser ? (
                 <>
                   <button
                     type="button"
                     onClick={() => openAuthModal('login')}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    <LogIn className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+                    <LogIn className="h-4 w-4 text-teal-700" aria-hidden="true" />
                     Switch Account
                   </button>
+                  {authStatus === 'authenticated' && network.isOnline && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowLinkForm((prev) => !prev);
+                        setLinkError(null);
+                      }}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Mail className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                      {needsContactMigration ? 'Link Email / Phone' : 'Update Contact / Password'}
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() => logoutAccount()}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    onClick={() => void logoutAccount()}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-5 py-2 text-sm font-semibold text-red-800 hover:bg-red-100"
                   >
-                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-                    Sign Out
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    Logout
                   </button>
                 </>
               ) : (
@@ -243,30 +366,138 @@ export const SettingsView: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openAuthModal('login')}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-teal-700 px-4 py-2 text-sm font-semibold text-white hover:bg-teal-800"
                   >
-                    <LogIn className="h-3.5 w-3.5" aria-hidden="true" />
+                    <LogIn className="h-4 w-4" aria-hidden="true" />
                     Sign In
                   </button>
                   <button
                     type="button"
-                    onClick={() => openAuthModal('setup')}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    onClick={() => openAuthModal('register')}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
                   >
-                    <UserPlus className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                    Initial Teacher Setup
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openAuthModal('recover')}
-                    className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                    Recover Teacher Login
+                    <UserPlus className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                    Create Account
                   </button>
                 </>
               )}
             </div>
+
+            {authUser && showLinkForm && (
+              <form
+                onSubmit={handleLinkContactSubmit}
+                className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3"
+              >
+                <div className="text-xs font-semibold text-slate-900">
+                  {needsContactMigration
+                    ? 'Link Email or Mobile Phone to Existing Account'
+                    : 'Update Email, Phone, or Password'}
+                </div>
+                {linkError && (
+                  <div
+                    role="alert"
+                    className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-800"
+                  >
+                    {linkError}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="settings-link-contact"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Email or Mobile Phone
+                    </label>
+                    <input
+                      id="settings-link-contact"
+                      type="text"
+                      value={linkContactValue}
+                      onChange={(e) => setLinkContactValue(e.target.value)}
+                      placeholder="name@example.com or 9876543210"
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-current-password"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Current Password or PIN (required)
+                    </label>
+                    <input
+                      id="settings-current-password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                      value={linkCurrentPassword}
+                      onChange={(e) => setLinkCurrentPassword(e.target.value)}
+                      placeholder="Verify current password / PIN"
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                    />
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="settings-new-password"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      New Password (optional, min 8 chars)
+                    </label>
+                    <input
+                      id="settings-new-password"
+                      type="password"
+                      autoComplete="new-password"
+                      minLength={8}
+                      value={linkNewPassword}
+                      onChange={(e) => setLinkNewPassword(e.target.value)}
+                      placeholder="Leave blank to keep current"
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="settings-confirm-password"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Confirm New Password
+                    </label>
+                    <input
+                      id="settings-confirm-password"
+                      type="password"
+                      autoComplete="new-password"
+                      value={linkConfirmPassword}
+                      onChange={(e) => setLinkConfirmPassword(e.target.value)}
+                      placeholder="Re-enter new password"
+                      className="mt-1 min-h-[40px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={linkSaving || !network.isOnline}
+                    className="min-h-[38px] rounded-lg bg-teal-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                  >
+                    {linkSaving ? 'Saving...' : 'Save Changes'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowLinkForm(false);
+                      setLinkCurrentPassword('');
+                      setLinkNewPassword('');
+                      setLinkConfirmPassword('');
+                      setLinkError(null);
+                    }}
+                    className="min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       </section>
@@ -283,14 +514,19 @@ export const SettingsView: React.FC = () => {
               Active profile: <span className="font-medium text-slate-900">{profile.name}</span> ·{' '}
               {profile.schoolName} · {profile.gradeOrSubject}
             </p>
-            {authUser?.role === 'student' ? (
-              <p className="mt-3 text-xs text-slate-600">
-                Portal role is locked to Student while signed in as{' '}
-                <span className="font-mono font-medium">{authUser.loginCode}</span>. Sign out or
-                switch accounts above to access the Teacher Portal.
-              </p>
-            ) : (
+            {authUser?.role === 'teacher' ? (
               <div className="mt-4 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => switchRole('teacher')}
+                  className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    role === 'teacher'
+                      ? 'bg-slate-900 text-white'
+                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {messages.teacherPortal}
+                </button>
                 <button
                   type="button"
                   onClick={() => switchRole('student')}
@@ -302,16 +538,23 @@ export const SettingsView: React.FC = () => {
                 >
                   {messages.studentPortal}
                 </button>
+              </div>
+            ) : authUser?.role === 'student' ? (
+              <p className="mt-3 text-xs text-slate-600">
+                Your account is registered as a Student. Teacher features are restricted to Teacher
+                accounts. Use <strong>Logout</strong> above to switch accounts.
+              </p>
+            ) : (
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <p className="text-xs text-slate-600">
+                  Sign in with a Teacher account to access the Teacher Dashboard.
+                </p>
                 <button
                   type="button"
-                  onClick={() => switchRole('teacher')}
-                  className={`min-h-[44px] rounded-lg px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    role === 'teacher'
-                      ? 'bg-teal-700 text-white'
-                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
+                  onClick={() => openAuthModal('login')}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
                 >
-                  {messages.teacherPortal}
+                  Sign In
                 </button>
               </div>
             )}

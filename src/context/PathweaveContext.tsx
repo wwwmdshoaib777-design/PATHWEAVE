@@ -32,8 +32,10 @@ import {
   AuthApiError,
   AuthModalMode,
   authService,
+  LinkContactInput,
   ProvisionedStudentResult,
   ProvisionStudentInput,
+  RegisterAccountInput,
   SetupTeacherInput,
   TeacherRecoveryResult,
 } from '../modules/auth/authService';
@@ -155,7 +157,15 @@ interface PathweaveContextValue {
   authModalMode: AuthModalMode;
   openAuthModal: (mode?: AuthModalMode) => void;
   closeAuthModal: () => void;
-  loginWithCredentials: (loginCode: string, passcode: string) => Promise<AuthUser>;
+  loginWithCredentials: (
+    identifier: string,
+    password: string,
+    expectedRole?: 'student' | 'teacher'
+  ) => Promise<AuthUser>;
+  registerAccount: (input: RegisterAccountInput) => Promise<AuthUser>;
+  linkAccountContact: (
+    input: LinkContactInput
+  ) => Promise<{ user: AuthUser; passwordUpdated: boolean }>;
   setupInitialTeacher: (input: SetupTeacherInput) => Promise<AuthUser>;
   recoverTeacherCredentials: (bootstrapCode: string) => Promise<TeacherRecoveryResult>;
   logoutAccount: () => Promise<void>;
@@ -312,6 +322,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         gradeOrSubject: user.grade ? `Grade ${user.grade}` : base.gradeOrSubject,
         preferredLanguage: displayLanguage,
         loginCode: user.loginCode,
+        email: user.email ?? null,
+        phone: user.phone ?? null,
       };
     },
     []
@@ -364,7 +376,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       await quizService.ensureQuizzesSeeded();
 
       if (cancelled) return;
-      const initialRole = cachedUser?.role === 'student' ? 'student' : prefs.role;
+      const initialRole: UserRole =
+        cachedUser?.role === 'teacher' && prefs.role === 'teacher' ? 'teacher' : 'student';
       setRole(initialRole);
       setLanguage(prefs.language);
       setOfflineTestModeState(prefs.offlineTestMode);
@@ -399,6 +412,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
           name: authUser.name,
           preferredLanguage: language,
           loginCode: authUser.loginCode,
+          email: authUser.email ?? null,
+          phone: authUser.phone ?? null,
         }
       : fallbackTeacherProfile;
   const profile = role === 'student' ? activeStudentProfile : activeTeacherProfile;
@@ -438,6 +453,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         setAuthUser(null);
         setAuthStatus('unauthenticated');
         setManagedStudents([]);
+        setRole('student');
+        await roleService.saveRolePreference('student');
       }
     }
 
@@ -497,12 +514,36 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const loginWithCredentials = useCallback(
-    async (loginCode: string, passcode: string) => {
-      const { user } = await authService.login(loginCode, passcode);
+    async (identifier: string, password: string, expectedRole?: 'student' | 'teacher') => {
+      const { user } = await authService.login(identifier, password, expectedRole);
       await applyExplicitSignedInUser(user);
       return user;
     },
     [applyExplicitSignedInUser]
+  );
+
+  const registerAccount = useCallback(
+    async (input: RegisterAccountInput) => {
+      const { user } = await authService.register({
+        ...input,
+        preferredLanguage: input.preferredLanguage ?? language,
+      });
+      await applyExplicitSignedInUser(user);
+      return user;
+    },
+    [applyExplicitSignedInUser, language]
+  );
+
+  const linkAccountContact = useCallback(
+    async (input: LinkContactInput) => {
+      const result = await authService.linkContact(input);
+      setAuthUser(result.user);
+      if (result.user.role === 'student') {
+        setStudentProfile(buildStudentUserProfile(result.user, language));
+      }
+      return result;
+    },
+    [buildStudentUserProfile, language]
   );
 
   const setupInitialTeacher = useCallback(
@@ -521,6 +562,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     setAuthStatus('unauthenticated');
     setManagedStudents([]);
     setManagedStudentsError(null);
+    setRole('student');
+    await roleService.saveRolePreference('student');
     return result;
   }, []);
 
@@ -542,6 +585,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     await roleService.saveRolePreference('student');
     setStudentTab('dashboard');
     await refreshData(loadedDefault.id);
+    setAuthModalMode('login');
+    setAuthModalOpen(true);
   }, [language, refreshData]);
 
   const refreshManagedStudents = useCallback(async () => {
@@ -610,7 +655,7 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
   const switchRole = useCallback(
     async (nextRole: UserRole) => {
-      if (authUser?.role === 'student' && nextRole === 'teacher') {
+      if (nextRole === 'teacher' && authUser?.role !== 'teacher') {
         openAuthModal('login');
         return;
       }
@@ -1216,6 +1261,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         openAuthModal,
         closeAuthModal,
         loginWithCredentials,
+        registerAccount,
+        linkAccountContact,
         setupInitialTeacher,
         recoverTeacherCredentials,
         logoutAccount,

@@ -8,6 +8,8 @@ export type AuthLanguageCode = 'en' | 'kn' | 'hi';
 export interface SafeUserProfile {
   id: string;
   loginCode: string;
+  email: string | null;
+  phone: string | null;
   name: string;
   role: AuthUserRole;
   grade: number | null;
@@ -15,6 +17,14 @@ export interface SafeUserProfile {
   teacherId: string | null;
   createdAt: string;
 }
+
+export type ParsedContactIdentifier =
+  | { kind: 'email'; value: string }
+  | { kind: 'phone'; value: string };
+
+export type ParsedLoginIdentifier =
+  | ParsedContactIdentifier
+  | { kind: 'login_code'; value: string };
 
 export interface SafeManagedStudent extends SafeUserProfile {
   role: 'student';
@@ -45,12 +55,16 @@ const RATE_WINDOW_SECONDS = 15 * 60; // 15 minutes
 const RATE_BLOCK_SECONDS = 5 * 60; // 5 minutes temporary cooldown (never permanent)
 const ACCOUNT_MAX_FAILED_ATTEMPTS = 5;
 const IP_MAX_FAILED_ATTEMPTS = 20;
+const REGISTER_IP_MAX_ATTEMPTS = 10;
 const BOOTSTRAP_IP_MAX_FAILED_ATTEMPTS = 5;
 const RECOVERY_IP_MAX_FAILED_ATTEMPTS = 5;
 const RECOVERY_GLOBAL_MAX_FAILED_ATTEMPTS = 15;
 const RECOVERY_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 32 unambiguous chars (5 bits/char)
 
 const LOGIN_CODE_PATTERN = /^[A-Z0-9][A-Z0-9._-]{2,31}$/;
+const EMAIL_LOCAL_PATTERN = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
+const EMAIL_LABEL_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const PHONE_CHARS_PATTERN = /^\+?[\d\s().-]+$/;
 const MAX_JSON_BODY_BYTES = 16 * 1024;
 
 function scryptDerive(secret: string, saltHex: string): Promise<Buffer> {
@@ -172,6 +186,115 @@ export function isValidLoginCode(normalizedCode: string): boolean {
   return LOGIN_CODE_PATTERN.test(normalizedCode);
 }
 
+/**
+ * Validates and normalizes an email address without backtracking regexes.
+ */
+export function normalizeEmail(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.length < 5 || trimmed.length > 254 || /\s/.test(trimmed)) {
+    return null;
+  }
+  const atParts = trimmed.split('@');
+  if (atParts.length !== 2) {
+    return null;
+  }
+  const [local, domain] = atParts;
+  if (
+    !local ||
+    local.length > 64 ||
+    local.startsWith('.') ||
+    local.endsWith('.') ||
+    local.includes('..') ||
+    !EMAIL_LOCAL_PATTERN.test(local)
+  ) {
+    return null;
+  }
+  if (!domain || domain.length > 253 || !domain.includes('.')) {
+    return null;
+  }
+  const labels = domain.split('.');
+  const tld = labels[labels.length - 1];
+  if (!tld || tld.length < 2 || !/^[a-z]{2,}$/.test(tld)) {
+    return null;
+  }
+  for (const label of labels) {
+    if (!EMAIL_LABEL_PATTERN.test(label)) {
+      return null;
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Validates and normalizes a mobile phone number (8-15 digits, optional leading '+').
+ * Strips formatting characters (spaces, hyphens, parentheses, dots).
+ */
+export function normalizePhone(raw: unknown): string | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 32 || !PHONE_CHARS_PATTERN.test(trimmed)) {
+    return null;
+  }
+  const hasPlus = trimmed.startsWith('+');
+  const digits = trimmed.replace(/\D/g, '');
+  if (digits.length < 8 || digits.length > 15) {
+    return null;
+  }
+  return hasPlus ? `+${digits}` : digits;
+}
+
+/**
+ * Strictly parses an email address or mobile phone number (used for registration & account linking).
+ */
+export function parseContactIdentifier(raw: unknown): ParsedContactIdentifier | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 254) {
+    return null;
+  }
+  if (trimmed.includes('@')) {
+    const email = normalizeEmail(trimmed);
+    return email ? { kind: 'email', value: email } : null;
+  }
+  const phone = normalizePhone(trimmed);
+  return phone ? { kind: 'phone', value: phone } : null;
+}
+
+/**
+ * Parses a login identifier: email, mobile phone number, or legacy login code (for existing accounts).
+ */
+export function parseLoginIdentifier(raw: unknown): ParsedLoginIdentifier | null {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 254) {
+    return null;
+  }
+  if (trimmed.includes('@')) {
+    const email = normalizeEmail(trimmed);
+    return email ? { kind: 'email', value: email } : null;
+  }
+  if (PHONE_CHARS_PATTERN.test(trimmed)) {
+    const phone = normalizePhone(trimmed);
+    if (phone) {
+      return { kind: 'phone', value: phone };
+    }
+  }
+  const normalizedCode = normalizeLoginCode(trimmed);
+  if (normalizedCode && normalizedCode.length <= 64 && isValidLoginCode(normalizedCode)) {
+    return { kind: 'login_code', value: normalizedCode };
+  }
+  return null;
+}
+
 export function normalizePreferredLanguage(raw: unknown): AuthLanguageCode {
   if (raw === 'kn' || raw === 'hi' || raw === 'en') {
     return raw;
@@ -183,6 +306,8 @@ export function mapDbUserToSafeProfile(row: Record<string, unknown>): SafeUserPr
   return {
     id: String(row.id),
     loginCode: String(row.login_code),
+    email: typeof row.email === 'string' && row.email.trim().length > 0 ? row.email.trim() : null,
+    phone: typeof row.phone === 'string' && row.phone.trim().length > 0 ? row.phone.trim() : null,
     name: String(row.display_name),
     role: row.role === 'teacher' ? 'teacher' : 'student',
     grade: typeof row.grade === 'number' ? row.grade : null,
@@ -284,6 +409,8 @@ export async function verifySessionRequest(
         s.expires_at AS session_expires_at,
         u.id,
         u.login_code,
+        u.email,
+        u.phone,
         u.display_name,
         u.role,
         u.grade,
@@ -490,6 +617,26 @@ export async function clearAccountRateLimit(normalizedLoginCode: string): Promis
   await sql.query(`DELETE FROM auth_rate_limits WHERE bucket_key = $1`, [
     buildAccountBucketKey(normalizedLoginCode),
   ]);
+}
+
+export async function checkRegisterRateLimit(clientIp: string): Promise<RateLimitStatus> {
+  const retryAfterSeconds = await getBucketRetryAfter(buildIpBucketKey(clientIp, 'register'));
+  return {
+    allowed: retryAfterSeconds === 0,
+    retryAfterSeconds,
+  };
+}
+
+export async function recordRegisterAttempt(clientIp: string): Promise<RateLimitStatus> {
+  const retryAfterSeconds = await recordFailureForBucket(
+    buildIpBucketKey(clientIp, 'register'),
+    'ip',
+    REGISTER_IP_MAX_ATTEMPTS
+  );
+  return {
+    allowed: retryAfterSeconds === 0,
+    retryAfterSeconds,
+  };
 }
 
 export async function checkBootstrapRateLimit(clientIp: string): Promise<RateLimitStatus> {

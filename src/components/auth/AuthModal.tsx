@@ -1,15 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Check,
   Copy,
   Eye,
   EyeOff,
-  KeyRound,
+  GraduationCap,
   Lock,
-  RotateCcw,
   ShieldCheck,
-  UserPlus,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -19,43 +18,57 @@ import {
   AuthModalMode,
   TeacherRecoveryResult,
 } from '../../modules/auth/authService';
-import { AuthUser, LanguageCode } from '../../types/domain';
+import { UserRole } from '../../types/domain';
+
+function isValidEmailOrPhoneClient(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('@')) {
+    const parts = trimmed.split('@');
+    return parts.length === 2 && parts[0].length >= 1 && parts[1].includes('.') && !/\s/.test(trimmed);
+  }
+  if (!/^\+?[\d\s().-]+$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 8 && digits.length <= 15;
+}
 
 export const AuthModal: React.FC = () => {
   const {
     authModalOpen,
     authModalMode,
     authUser,
+    language,
     network,
     closeAuthModal,
     loginWithCredentials,
-    setupInitialTeacher,
+    registerAccount,
     recoverTeacherCredentials,
   } = usePathweave();
 
   const [mode, setMode] = useState<AuthModalMode>(authModalMode);
-  const [loginCode, setLoginCode] = useState('');
-  const [passcode, setPasscode] = useState('');
-  const [showPasscode, setShowPasscode] = useState(false);
+  const [selectedRole, setSelectedRole] = useState<UserRole>('student');
 
-  const [bootstrapCode, setBootstrapCode] = useState('');
-  const [teacherName, setTeacherName] = useState('');
-  const [teacherLoginCode, setTeacherLoginCode] = useState('');
-  const [teacherPassword, setTeacherPassword] = useState('');
-  const [teacherLanguage, setTeacherLanguage] = useState<LanguageCode>('en');
-  const [showTeacherPassword, setShowTeacherPassword] = useState(false);
-  const [setupAlreadyExists, setSetupAlreadyExists] = useState(false);
-  const [createdTeacherSummary, setCreatedTeacherSummary] = useState<AuthUser | null>(null);
+  // Sign In fields (email or phone — legacy login codes also accepted seamlessly)
+  const [loginIdentifier, setLoginIdentifier] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
 
+  // Create Account fields
+  const [fullName, setFullName] = useState('');
+  const [registerIdentifier, setRegisterIdentifier] = useState('');
+  const [registerGrade, setRegisterGrade] = useState(7);
+  const [registerPassword, setRegisterPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showRegisterPassword, setShowRegisterPassword] = useState(false);
+
+  // Legacy teacher account recovery (secondary view)
   const [recoveryBootstrapCode, setRecoveryBootstrapCode] = useState('');
   const [showRecoveryBootstrap, setShowRecoveryBootstrap] = useState(false);
-  // Kept strictly in React memory for one-time display; never persisted to browser storage.
   const [recoveredCredentials, setRecoveredCredentials] = useState<TeacherRecoveryResult | null>(
     null
   );
   const [savedConfirmed, setSavedConfirmed] = useState(false);
   const [copiedRecovery, setCopiedRecovery] = useState(false);
-  const [copiedSetupCode, setCopiedSetupCode] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -64,21 +77,17 @@ export const AuthModal: React.FC = () => {
     if (authModalOpen) {
       setMode(authModalMode);
       setErrorMessage(null);
-      setSetupAlreadyExists(false);
     } else {
-      setPasscode('');
-      setBootstrapCode('');
-      setTeacherPassword('');
+      setLoginPassword('');
+      setRegisterPassword('');
+      setConfirmPassword('');
       setRecoveryBootstrapCode('');
-      setShowPasscode(false);
-      setShowTeacherPassword(false);
+      setShowLoginPassword(false);
+      setShowRegisterPassword(false);
       setShowRecoveryBootstrap(false);
       setRecoveredCredentials(null);
-      setCreatedTeacherSummary(null);
       setSavedConfirmed(false);
       setCopiedRecovery(false);
-      setCopiedSetupCode(false);
-      setSetupAlreadyExists(false);
       setErrorMessage(null);
     }
   }, [authModalMode, authModalOpen]);
@@ -90,14 +99,14 @@ export const AuthModal: React.FC = () => {
   const hasUnsavedRecovery = Boolean(recoveredCredentials && !savedConfirmed);
 
   const switchMode = (nextMode: AuthModalMode) => {
-    if (hasUnsavedRecovery) {
-      return;
-    }
+    if (hasUnsavedRecovery) return;
     setMode(nextMode);
     setErrorMessage(null);
-    setSetupAlreadyExists(false);
-    setCreatedTeacherSummary(null);
+    setLoginPassword('');
+    setRegisterPassword('');
+    setConfirmPassword('');
     if (nextMode !== 'recover') {
+      setRecoveryBootstrapCode('');
       setRecoveredCredentials(null);
       setSavedConfirmed(false);
       setCopiedRecovery(false);
@@ -107,93 +116,85 @@ export const AuthModal: React.FC = () => {
   const handleRequestClose = () => {
     if (hasUnsavedRecovery) {
       setErrorMessage(
-        'Please copy or write down your new teacher login code and password, then check the confirmation box before closing.'
+        'Save your recovered teacher login code and temporary password, then check the box before closing.'
       );
       return;
     }
     closeAuthModal();
   };
 
+  const formatApiError = (err: unknown, fallback: string): string => {
+    if (err instanceof AuthApiError && err.status === 429 && err.retryAfterSeconds) {
+      const minutes = Math.max(1, Math.ceil(err.retryAfterSeconds / 60));
+      return `${err.message} Try again in about ${minutes} minute(s).`;
+    }
+    return err instanceof Error ? err.message : fallback;
+  };
+
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-    const trimmedCode = loginCode.trim().toUpperCase();
-    if (!trimmedCode || !passcode) {
-      setErrorMessage('Enter both your login code and password or 6-digit PIN.');
+    const trimmed = loginIdentifier.trim();
+    if (!trimmed || !loginPassword) {
+      setErrorMessage('Enter your email or mobile phone number and password.');
       return;
     }
 
     setSubmitting(true);
     setErrorMessage(null);
     try {
-      await loginWithCredentials(trimmedCode, passcode);
-      setLoginCode('');
-      setPasscode('');
+      await loginWithCredentials(trimmed, loginPassword, selectedRole);
+      setLoginIdentifier('');
+      setLoginPassword('');
     } catch (err) {
-      if (err instanceof AuthApiError && err.status === 429 && err.retryAfterSeconds) {
-        const minutes = Math.max(1, Math.ceil(err.retryAfterSeconds / 60));
-        setErrorMessage(`${err.message} Retry in about ${minutes} minute(s).`);
-      } else {
-        setErrorMessage(err instanceof Error ? err.message : 'Unable to sign in.');
-      }
+      setErrorMessage(formatApiError(err, 'Invalid email, phone number, or password.'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleSetupSubmit = async (e: React.FormEvent) => {
+  const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
 
-    const trimmedBootstrap = bootstrapCode.trim();
-    const trimmedName = teacherName.trim();
-    const trimmedCode = teacherLoginCode.trim().toUpperCase();
+    const trimmedName = fullName.trim();
+    const trimmedIdentifier = registerIdentifier.trim();
 
-    if (!trimmedBootstrap) {
-      setErrorMessage('Enter the one-time server teacher bootstrap code.');
-      return;
-    }
     if (trimmedName.length < 2) {
-      setErrorMessage('Teacher name must be at least 2 characters.');
+      setErrorMessage('Enter your full name (at least 2 characters).');
       return;
     }
-    if (!/^[A-Z0-9][A-Z0-9._-]{2,31}$/.test(trimmedCode)) {
-      setErrorMessage(
-        'Login code must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.'
-      );
+    if (!isValidEmailOrPhoneClient(trimmedIdentifier)) {
+      setErrorMessage('Enter a valid email address or mobile phone number (8 to 15 digits).');
       return;
     }
-    if (teacherPassword.length < 8) {
-      setErrorMessage('Password must be at least 8 characters.');
+    if (registerPassword.length < 8) {
+      setErrorMessage('Password must be at least 8 characters long.');
+      return;
+    }
+    if (registerPassword !== confirmPassword) {
+      setErrorMessage('Passwords do not match.');
       return;
     }
 
     setSubmitting(true);
     setErrorMessage(null);
-    setSetupAlreadyExists(false);
     try {
-      const created = await setupInitialTeacher({
-        bootstrapCode: trimmedBootstrap,
+      await registerAccount({
         name: trimmedName,
-        loginCode: trimmedCode,
-        password: teacherPassword,
-        preferredLanguage: teacherLanguage,
+        identifier: trimmedIdentifier,
+        password: registerPassword,
+        confirmPassword,
+        role: selectedRole,
+        grade: selectedRole === 'student' ? registerGrade : undefined,
+        preferredLanguage: language,
       });
-      setBootstrapCode('');
-      setTeacherName('');
-      setTeacherLoginCode('');
-      setTeacherPassword('');
-      setCreatedTeacherSummary(created);
+      setFullName('');
+      setRegisterIdentifier('');
+      setRegisterPassword('');
+      setConfirmPassword('');
     } catch (err) {
-      if (err instanceof AuthApiError && err.status === 409) {
-        setSetupAlreadyExists(true);
-        setErrorMessage(err.message);
-      } else if (err instanceof AuthApiError && err.status === 429 && err.retryAfterSeconds) {
-        const minutes = Math.max(1, Math.ceil(err.retryAfterSeconds / 60));
-        setErrorMessage(`${err.message} Retry in about ${minutes} minute(s).`);
-      } else {
-        setErrorMessage(err instanceof Error ? err.message : 'Unable to complete teacher setup.');
-      }
+      setErrorMessage(formatApiError(err, 'Unable to create account. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -202,85 +203,53 @@ export const AuthModal: React.FC = () => {
   const handleRecoverSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
-
-    const trimmedBootstrap = recoveryBootstrapCode.trim();
-    if (!trimmedBootstrap) {
-      setErrorMessage('Enter the server teacher bootstrap code to authorize recovery.');
+    const trimmedCode = recoveryBootstrapCode.trim();
+    if (!trimmedCode) {
+      setErrorMessage('Enter the server teacher bootstrap code.');
       return;
     }
 
     setSubmitting(true);
     setErrorMessage(null);
     try {
-      const result = await recoverTeacherCredentials(trimmedBootstrap);
+      const result = await recoverTeacherCredentials(trimmedCode);
       setRecoveryBootstrapCode('');
       setShowRecoveryBootstrap(false);
       setRecoveredCredentials(result);
       setSavedConfirmed(false);
       setCopiedRecovery(false);
     } catch (err) {
-      if (err instanceof AuthApiError && err.status === 429 && err.retryAfterSeconds) {
-        const minutes = Math.max(1, Math.ceil(err.retryAfterSeconds / 60));
-        setErrorMessage(`${err.message} Retry in about ${minutes} minute(s).`);
-      } else {
-        setErrorMessage(
-          err instanceof Error ? err.message : 'Unable to recover teacher credentials.'
-        );
-      }
+      setErrorMessage(formatApiError(err, 'Unable to recover teacher account.'));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleCopyRecoveredCredentials = async () => {
+  const handleCopyRecovered = async () => {
     if (!recoveredCredentials) return;
     try {
       await navigator.clipboard.writeText(
-        `PATHWEAVE Teacher Account\nName: ${recoveredCredentials.user.name}\nLogin Code: ${recoveredCredentials.loginCode}\nPassword: ${recoveredCredentials.temporaryPassword}`
+        `PATHWEAVE Teacher Account\nName: ${recoveredCredentials.user.name}\nLogin Code: ${recoveredCredentials.loginCode}\nTemporary Password: ${recoveredCredentials.temporaryPassword}`
       );
       setCopiedRecovery(true);
     } catch {
       setCopiedRecovery(false);
-      setErrorMessage('Clipboard access was blocked. Write down the login code and password manually.');
+      setErrorMessage('Clipboard blocked. Please write down your login details manually.');
     }
   };
 
-  const handleCopySetupLoginCode = async () => {
-    if (!createdTeacherSummary) return;
-    try {
-      await navigator.clipboard.writeText(createdTeacherSummary.loginCode);
-      setCopiedSetupCode(true);
-    } catch {
-      setCopiedSetupCode(false);
-    }
-  };
-
-  const handleProceedToSignIn = () => {
+  const handleContinueAfterRecovery = () => {
     if (!recoveredCredentials || !savedConfirmed) return;
-    const nextCode = recoveredCredentials.loginCode;
-    // Clear the one-time password from memory once user confirms they saved it
+    const code = recoveredCredentials.loginCode;
     setRecoveredCredentials(null);
     setSavedConfirmed(false);
     setCopiedRecovery(false);
     setErrorMessage(null);
-    setLoginCode(nextCode);
-    setPasscode('');
+    setSelectedRole('teacher');
+    setLoginIdentifier(code);
+    setLoginPassword('');
     setMode('login');
   };
-
-  const headerTitle =
-    mode === 'login'
-      ? 'Sign In to PATHWEAVE'
-      : mode === 'setup'
-        ? 'Initial Teacher Setup'
-        : 'Teacher Credential Recovery';
-
-  const headerSubtitle =
-    mode === 'login'
-      ? 'Students use login code + 6-digit PIN. Teachers use password.'
-      : mode === 'setup'
-        ? 'One-time setup protected by a school bootstrap code.'
-        : 'Generate a new login code & password for your existing teacher account.';
 
   return (
     <div
@@ -295,94 +264,56 @@ export const AuthModal: React.FC = () => {
         aria-hidden="true"
       />
       <div className="relative z-10 w-full max-w-md max-h-[92vh] overflow-y-auto rounded-xl border border-slate-200 bg-white shadow-xl">
-        <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 text-teal-700 shrink-0">
-              {mode === 'login' ? (
-                <KeyRound className="h-4 w-4" aria-hidden="true" />
-              ) : mode === 'setup' ? (
-                <UserPlus className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              )}
+        {/* Header */}
+        <div className="flex items-start justify-between border-b border-slate-200 px-6 py-4">
+          <div className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-700 text-white shrink-0">
+              <GraduationCap className="h-5 w-5" aria-hidden="true" />
             </div>
             <div>
               <h2 id="auth-modal-title" className="text-base font-semibold text-slate-900">
-                {headerTitle}
+                {mode === 'register'
+                  ? 'Create PATHWEAVE Account'
+                  : mode === 'recover'
+                    ? 'Recover Teacher Account'
+                    : 'Sign in to PATHWEAVE'}
               </h2>
-              <p className="text-xs text-slate-500">{headerSubtitle}</p>
+              <p className="text-xs text-slate-500">
+                {mode === 'register'
+                  ? 'Use your email address or mobile phone number'
+                  : mode === 'recover'
+                    ? 'Reset login access for an existing teacher account'
+                    : 'Choose your role and sign in with email or phone'}
+              </p>
             </div>
           </div>
           <button
             type="button"
             onClick={handleRequestClose}
-            aria-label="Close sign in dialog"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+            aria-label="Close login dialog"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-700"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="px-5 pt-4">
-          <div className="grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
-            <button
-              type="button"
-              disabled={hasUnsavedRecovery}
-              onClick={() => switchMode('login')}
-              className={`min-h-[36px] rounded-md px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                mode === 'login'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              disabled={hasUnsavedRecovery}
-              onClick={() => switchMode('setup')}
-              className={`min-h-[36px] rounded-md px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                mode === 'setup'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Teacher Setup
-            </button>
-            <button
-              type="button"
-              disabled={hasUnsavedRecovery}
-              onClick={() => switchMode('recover')}
-              className={`min-h-[36px] rounded-md px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
-                mode === 'recover'
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              Recover
-            </button>
-          </div>
-
+        <div className="p-6 space-y-4">
           {!network.isOnline && (
-            <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
               <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
               <span>
-                You are currently offline. Server sign-in and recovery require an internet
-                connection, while offline lessons, quizzes, and adaptive practice remain available
-                locally.
+                You are offline. Signing in or creating an account requires internet, while your
+                cached lessons and quizzes remain available offline.
               </span>
             </div>
           )}
 
-          {authUser && !createdTeacherSummary && !recoveredCredentials && (
-            <div className="mt-3 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
+          {authUser && mode !== 'recover' && (
+            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-700">
               <ShieldCheck className="h-4 w-4 shrink-0 text-teal-700" aria-hidden="true" />
-              <span>
-                Currently signed in as <span className="font-semibold">{authUser.name}</span> (
-                <span className="font-mono">{authUser.loginCode}</span>).
-                {mode === 'recover'
-                  ? ' Recovering teacher credentials will sign out all active teacher sessions.'
-                  : ' Signing in below switches accounts.'}
+              <span className="truncate">
+                Signed in as <span className="font-semibold">{authUser.name}</span> (
+                {authUser.email || authUser.phone || authUser.loginCode})
               </span>
             </div>
           )}
@@ -390,259 +321,105 @@ export const AuthModal: React.FC = () => {
           {errorMessage && (
             <div
               role="alert"
-              className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-medium text-red-800 space-y-2"
+              className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800"
             >
-              <p>{errorMessage}</p>
-              {setupAlreadyExists && mode === 'setup' && (
-                <button
-                  type="button"
-                  onClick={() => switchMode('recover')}
-                  className="inline-flex items-center gap-1 font-semibold text-teal-800 underline hover:text-teal-950"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  Recover existing teacher credentials instead
-                </button>
-              )}
+              {errorMessage}
             </div>
           )}
-        </div>
 
-        {mode === 'login' ? (
-          <form onSubmit={handleLoginSubmit} className="space-y-4 p-5">
+          {/* Role Toggle for Sign In and Create Account */}
+          {(mode === 'login' || mode === 'register') && (
             <div>
-              <label htmlFor="auth-login-code" className="block text-xs font-medium text-slate-700">
-                Login Code
-              </label>
-              <input
-                id="auth-login-code"
-                type="text"
-                autoComplete="username"
-                required
-                value={loginCode}
-                onChange={(e) => setLoginCode(e.target.value.toUpperCase())}
-                placeholder="e.g. TCH-MAIN-4821 or DEEPA-G7-4821"
-                className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm uppercase text-slate-900 placeholder:font-sans placeholder:normal-case"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="auth-passcode" className="block text-xs font-medium text-slate-700">
-                Password or 6-Digit PIN
-              </label>
-              <div className="relative mt-1">
-                <input
-                  id="auth-passcode"
-                  type={showPasscode ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  required
-                  value={passcode}
-                  onChange={(e) => setPasscode(e.target.value)}
-                  placeholder="Enter password or 6-digit PIN"
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 pr-10 text-sm text-slate-900"
-                />
+              <span className="block text-xs font-medium text-slate-700 mb-1.5">I am a</span>
+              <div
+                className="grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1"
+                role="radiogroup"
+                aria-label="Account role"
+              >
                 <button
                   type="button"
-                  onClick={() => setShowPasscode((prev) => !prev)}
-                  aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                  role="radio"
+                  aria-checked={selectedRole === 'student'}
+                  onClick={() => {
+                    setSelectedRole('student');
+                    setErrorMessage(null);
+                  }}
+                  className={`min-h-[40px] rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
+                    selectedRole === 'student'
+                      ? 'bg-teal-700 text-white shadow-sm'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
                 >
-                  {showPasscode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  Student
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={selectedRole === 'teacher'}
+                  onClick={() => {
+                    setSelectedRole('teacher');
+                    setErrorMessage(null);
+                  }}
+                  className={`min-h-[40px] rounded-md px-3 py-1.5 text-sm font-semibold transition-colors ${
+                    selectedRole === 'teacher'
+                      ? 'bg-slate-900 text-white shadow-sm'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  Teacher
                 </button>
               </div>
             </div>
+          )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px] text-slate-500">
-              <span className="inline-flex items-center gap-1">
-                <Lock className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                Verified via HttpOnly server cookie.
-              </span>
-              <button
-                type="button"
-                onClick={() => switchMode('recover')}
-                className="font-semibold text-teal-700 hover:text-teal-900 hover:underline"
-              >
-                Recover teacher login?
-              </button>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={handleRequestClose}
-                className="min-h-[42px] rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={submitting || !network.isOnline}
-                className="min-h-[42px] rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-              >
-                {submitting ? 'Signing In...' : 'Sign In'}
-              </button>
-            </div>
-          </form>
-        ) : mode === 'setup' ? (
-          createdTeacherSummary ? (
-            <div className="space-y-4 p-5">
-              <div className="rounded-xl border border-teal-300 bg-teal-50 p-4 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-teal-950">
-                  <ShieldCheck className="h-4 w-4 text-teal-700 shrink-0" aria-hidden="true" />
-                  Teacher Account Created & Signed In
-                </div>
-                <p className="text-xs text-teal-900 leading-relaxed">
-                  Save your normalized teacher login code along with the password you just created.
-                  Only a salted password hash is stored on the server.
-                </p>
-                <div className="rounded-lg border border-teal-200 bg-white p-3 space-y-1">
-                  <div className="text-[11px] font-medium text-slate-500">Teacher Name</div>
-                  <div className="text-sm font-semibold text-slate-900">
-                    {createdTeacherSummary.name}
-                  </div>
-                  <div className="pt-2 text-[11px] font-medium text-slate-500">Login Code</div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono text-sm font-bold text-slate-900 select-all">
-                      {createdTeacherSummary.loginCode}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleCopySetupLoginCode}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      {copiedSetupCode ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                          Copy Code
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={closeAuthModal}
-                  className="min-h-[42px] rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
-                >
-                  Done — Continue to Dashboard
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleSetupSubmit} className="space-y-3.5 p-5">
+          {/* Sign In Form */}
+          {mode === 'login' && (
+            <form onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label
-                  htmlFor="setup-bootstrap-code"
+                  htmlFor="login-identifier"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  One-Time Bootstrap Code
+                  Email address or mobile phone number
                 </label>
                 <input
-                  id="setup-bootstrap-code"
-                  type="password"
-                  autoComplete="off"
-                  required
-                  value={bootstrapCode}
-                  onChange={(e) => setBootstrapCode(e.target.value)}
-                  placeholder="Enter your one-time bootstrap code"
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="setup-teacher-name"
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  Teacher Full Name
-                </label>
-                <input
-                  id="setup-teacher-name"
+                  id="login-identifier"
                   type="text"
+                  autoComplete="username"
+                  autoFocus
                   required
-                  minLength={2}
-                  maxLength={100}
-                  value={teacherName}
-                  onChange={(e) => setTeacherName(e.target.value)}
-                  placeholder="e.g. Raghavendra Kulkarni"
-                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900"
+                  value={loginIdentifier}
+                  onChange={(e) => setLoginIdentifier(e.target.value)}
+                  placeholder="name@example.com or 9876543210"
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                 />
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label
-                    htmlFor="setup-teacher-code"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    Teacher Login Code
-                  </label>
-                  <input
-                    id="setup-teacher-code"
-                    type="text"
-                    required
-                    minLength={3}
-                    maxLength={32}
-                    value={teacherLoginCode}
-                    onChange={(e) => setTeacherLoginCode(e.target.value.toUpperCase())}
-                    placeholder="e.g. TEACHER-01"
-                    className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm uppercase text-slate-900 placeholder:font-sans placeholder:normal-case"
-                  />
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="setup-teacher-lang"
-                    className="block text-xs font-medium text-slate-700"
-                  >
-                    Preferred Language
-                  </label>
-                  <select
-                    id="setup-teacher-lang"
-                    value={teacherLanguage}
-                    onChange={(e) => setTeacherLanguage(e.target.value as LanguageCode)}
-                    className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900"
-                  >
-                    <option value="en">English</option>
-                    <option value="kn">Kannada</option>
-                    <option value="hi">Hindi</option>
-                  </select>
-                </div>
               </div>
 
               <div>
                 <label
-                  htmlFor="setup-teacher-password"
+                  htmlFor="login-password"
                   className="block text-xs font-medium text-slate-700"
                 >
-                  Password (minimum 8 characters)
+                  Password
                 </label>
                 <div className="relative mt-1">
                   <input
-                    id="setup-teacher-password"
-                    type={showTeacherPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
+                    id="login-password"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
                     required
-                    minLength={8}
-                    maxLength={128}
-                    value={teacherPassword}
-                    onChange={(e) => setTeacherPassword(e.target.value)}
-                    placeholder="Create a strong password"
-                    className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 pr-10 text-sm text-slate-900"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 pr-10 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowTeacherPassword((prev) => !prev)}
-                    aria-label={showTeacherPassword ? 'Hide password' : 'Show password'}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
                   >
-                    {showTeacherPassword ? (
+                    {showLoginPassword ? (
                       <EyeOff className="h-4 w-4" />
                     ) : (
                       <Eye className="h-4 w-4" />
@@ -651,187 +428,362 @@ export const AuthModal: React.FC = () => {
                 </div>
               </div>
 
-              <p className="text-[11px] text-slate-500">
-                Already completed setup and lost access?{' '}
-                <button
-                  type="button"
-                  onClick={() => switchMode('recover')}
-                  className="font-semibold text-teal-700 hover:underline"
-                >
-                  Recover teacher credentials
-                </button>
-                .
-              </p>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={handleRequestClose}
-                  className="min-h-[42px] rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={submitting || !network.isOnline}
-                  className="min-h-[42px] rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-                >
-                  {submitting ? 'Creating Account...' : 'Create Teacher Account'}
-                </button>
-              </div>
-            </form>
-          )
-        ) : recoveredCredentials ? (
-          <div className="space-y-4 p-5">
-            <div
-              role="status"
-              className="rounded-xl border border-amber-300 bg-amber-50 p-4 space-y-3"
-            >
-              <div className="flex items-start gap-2 text-xs text-amber-950">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
-                <div>
-                  <div className="font-semibold">Save these credentials now — shown only once</div>
-                  <p className="mt-0.5 leading-relaxed">
-                    Your existing teacher account (
-                    <span className="font-semibold">{recoveredCredentials.user.name}</span>) has
-                    been updated. Only a salted password hash is stored on the server, and all
-                    previous teacher sessions have been signed out.
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-2.5 rounded-lg border border-amber-200 bg-white p-3.5">
-                <div>
-                  <div className="text-[11px] font-medium text-slate-500">
-                    New Teacher Login Code
-                  </div>
-                  <div className="mt-0.5 font-mono text-base font-bold tracking-wide text-slate-900 select-all">
-                    {recoveredCredentials.loginCode}
-                  </div>
-                </div>
-                <div className="border-t border-slate-100 pt-2.5">
-                  <div className="text-[11px] font-medium text-slate-500">New Teacher Password</div>
-                  <div className="mt-0.5 font-mono text-base font-bold tracking-wide text-teal-900 select-all">
-                    {recoveredCredentials.temporaryPassword}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleCopyRecoveredCredentials}
-                className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"
-              >
-                {copiedRecovery ? (
-                  <>
-                    <Check className="h-4 w-4 text-teal-700" aria-hidden="true" />
-                    Copied Login Code & Password
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4 text-teal-700" aria-hidden="true" />
-                    Copy New Credentials
-                  </>
-                )}
-              </button>
-            </div>
-
-            <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={savedConfirmed}
-                onChange={(e) => {
-                  setSavedConfirmed(e.target.checked);
-                  if (e.target.checked) {
-                    setErrorMessage(null);
-                  }
-                }}
-                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-teal-700"
-              />
-              <span>
-                I have copied or written down my new teacher login code and password. I understand
-                this password will not be shown again.
-              </span>
-            </label>
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={!savedConfirmed}
-                onClick={handleProceedToSignIn}
-                className="min-h-[42px] rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-40"
-              >
-                Continue to Sign In
-              </button>
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={handleRecoverSubmit} className="space-y-4 p-5">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 space-y-1 leading-relaxed">
-              <p className="font-semibold text-slate-900">Safe existing-account recovery</p>
-              <p>
-                Generates a new login code and password for your existing teacher account using the
-                server&apos;s bootstrap code. Existing student accounts, lessons, quizzes, and
-                progress are preserved. All previous teacher sessions will be revoked immediately.
-              </p>
-            </div>
-
-            <div>
-              <label
-                htmlFor="recover-bootstrap-code"
-                className="block text-xs font-medium text-slate-700"
-              >
-                Teacher Bootstrap Authorization Code
-              </label>
-              <div className="relative mt-1">
-                <input
-                  id="recover-bootstrap-code"
-                  type={showRecoveryBootstrap ? 'text' : 'password'}
-                  autoComplete="off"
-                  required
-                  value={recoveryBootstrapCode}
-                  onChange={(e) => setRecoveryBootstrapCode(e.target.value)}
-                  placeholder="Enter server TEACHER_BOOTSTRAP_CODE"
-                  className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 pr-10 text-sm text-slate-900"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowRecoveryBootstrap((prev) => !prev)}
-                  aria-label={showRecoveryBootstrap ? 'Hide bootstrap code' : 'Show bootstrap code'}
-                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
-                >
-                  {showRecoveryBootstrap ? (
-                    <EyeOff className="h-4 w-4" />
-                  ) : (
-                    <Eye className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
-              <Lock className="h-3.5 w-3.5 shrink-0 text-teal-700" aria-hidden="true" />
-              Verified strictly on the server with rate limiting. Never stored in browser storage.
-            </div>
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => switchMode('login')}
-                className="min-h-[42px] rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Back to Sign In
-              </button>
               <button
                 type="submit"
                 disabled={submitting || !network.isOnline}
-                className="min-h-[42px] rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
+                className={`min-h-[44px] w-full rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
+                  selectedRole === 'teacher'
+                    ? 'bg-slate-900 hover:bg-slate-800'
+                    : 'bg-teal-700 hover:bg-teal-800'
+                }`}
               >
-                {submitting ? 'Recovering...' : 'Generate New Credentials'}
+                {submitting
+                  ? 'Signing in...'
+                  : selectedRole === 'teacher'
+                    ? 'Sign in as Teacher'
+                    : 'Sign in as Student'}
               </button>
-            </div>
-          </form>
-        )}
+
+              <p className="text-center text-xs text-slate-600">
+                Don&apos;t have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('register')}
+                  className="font-semibold text-teal-700 hover:text-teal-800 hover:underline"
+                >
+                  Create account
+                </button>
+              </p>
+
+              <div className="border-t border-slate-100 pt-3 flex flex-col items-center gap-1.5 text-[11px] text-slate-500">
+                <p className="text-center">
+                  Existing login-code account? Enter your old code &amp; password/PIN above, then
+                  link your email or phone in Settings.
+                </p>
+                {selectedRole === 'teacher' && (
+                  <button
+                    type="button"
+                    onClick={() => switchMode('recover')}
+                    className="font-medium text-slate-600 hover:text-slate-900 hover:underline"
+                  >
+                    Recover legacy teacher account
+                  </button>
+                )}
+                {!authUser && (
+                  <button
+                    type="button"
+                    onClick={handleRequestClose}
+                    className="font-medium text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    Continue with offline lessons
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+
+          {/* Create Account Form */}
+          {mode === 'register' && (
+            <form onSubmit={handleRegisterSubmit} className="space-y-3.5">
+              <div>
+                <label htmlFor="register-name" className="block text-xs font-medium text-slate-700">
+                  Full name
+                </label>
+                <input
+                  id="register-name"
+                  type="text"
+                  autoComplete="name"
+                  autoFocus
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="register-identifier"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Email address or mobile phone number
+                </label>
+                <input
+                  id="register-identifier"
+                  type="text"
+                  autoComplete="username"
+                  required
+                  value={registerIdentifier}
+                  onChange={(e) => setRegisterIdentifier(e.target.value)}
+                  placeholder="name@example.com or 9876543210"
+                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+
+              {selectedRole === 'student' && (
+                <div>
+                  <label
+                    htmlFor="register-grade"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Grade
+                  </label>
+                  <select
+                    id="register-grade"
+                    value={registerGrade}
+                    onChange={(e) => setRegisterGrade(Number(e.target.value))}
+                    className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  >
+                    {Array.from({ length: 12 }, (_, idx) => idx + 1).map((g) => (
+                      <option key={g} value={g}>
+                        Grade {g}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="register-password"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Password (at least 8 characters)
+                </label>
+                <div className="relative mt-1">
+                  <input
+                    id="register-password"
+                    type={showRegisterPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    maxLength={128}
+                    value={registerPassword}
+                    onChange={(e) => setRegisterPassword(e.target.value)}
+                    placeholder="Create a password"
+                    className="min-h-[42px] w-full rounded-lg border border-slate-300 px-3 pr-10 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowRegisterPassword((prev) => !prev)}
+                    aria-label={showRegisterPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                  >
+                    {showRegisterPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="register-confirm-password"
+                  className="block text-xs font-medium text-slate-700"
+                >
+                  Confirm password
+                </label>
+                <input
+                  id="register-confirm-password"
+                  type={showRegisterPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your password"
+                  className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-300 px-3 text-sm text-slate-900 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting || !network.isOnline}
+                className={`min-h-[44px] w-full rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 ${
+                  selectedRole === 'teacher'
+                    ? 'bg-slate-900 hover:bg-slate-800'
+                    : 'bg-teal-700 hover:bg-teal-800'
+                }`}
+              >
+                {submitting
+                  ? 'Creating account...'
+                  : selectedRole === 'teacher'
+                    ? 'Create Teacher Account'
+                    : 'Create Student Account'}
+              </button>
+
+              <p className="text-center text-xs text-slate-600">
+                Already have an account?{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="font-semibold text-teal-700 hover:text-teal-800 hover:underline"
+                >
+                  Sign in
+                </button>
+              </p>
+            </form>
+          )}
+
+          {/* Legacy Teacher Account Recovery */}
+          {mode === 'recover' &&
+            (recoveredCredentials ? (
+              <div className="space-y-4">
+                <div
+                  role="status"
+                  className="rounded-lg border border-amber-300 bg-amber-50 p-4 space-y-3"
+                >
+                  <div className="flex items-start gap-2 text-xs text-amber-950">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0 text-amber-700"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <div className="font-semibold">Save these details — shown once</div>
+                      <p className="mt-0.5 leading-relaxed">
+                        Sign in with these credentials for{' '}
+                        <span className="font-semibold">{recoveredCredentials.user.name}</span>,
+                        then open <strong>Settings</strong> to link your email or phone number and
+                        set your own password. All previous teacher sessions were signed out.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 rounded-lg border border-amber-200 bg-white p-3">
+                    <div>
+                      <div className="text-[11px] font-medium text-slate-500">Login Code</div>
+                      <div className="font-mono text-sm font-bold text-slate-900 select-all">
+                        {recoveredCredentials.loginCode}
+                      </div>
+                    </div>
+                    <div className="border-t border-slate-100 pt-2">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        Temporary Password
+                      </div>
+                      <div className="font-mono text-sm font-bold text-slate-900 select-all">
+                        {recoveredCredentials.temporaryPassword}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleCopyRecovered}
+                    className="inline-flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    {copiedRecovery ? (
+                      <>
+                        <Check className="h-4 w-4 text-teal-700" aria-hidden="true" />
+                        Copied
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4 text-slate-700" aria-hidden="true" />
+                        Copy Login Details
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={savedConfirmed}
+                    onChange={(e) => {
+                      setSavedConfirmed(e.target.checked);
+                      if (e.target.checked) setErrorMessage(null);
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-slate-900"
+                  />
+                  <span>
+                    I have saved this login code and temporary password. I understand it will not
+                    be shown again.
+                  </span>
+                </label>
+
+                <button
+                  type="button"
+                  disabled={!savedConfirmed}
+                  onClick={handleContinueAfterRecovery}
+                  className="min-h-[44px] w-full rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40"
+                >
+                  Continue to Sign In
+                </button>
+              </div>
+            ) : (
+              <form onSubmit={handleRecoverSubmit} className="space-y-4">
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Only needed if your existing teacher account was created earlier without an email
+                  or phone number. Enter your server&apos;s teacher bootstrap code to generate a
+                  one-time login so you can sign in and link an email or phone number in Settings.
+                </p>
+
+                <div>
+                  <label
+                    htmlFor="recover-bootstrap-code"
+                    className="block text-xs font-medium text-slate-700"
+                  >
+                    Server bootstrap code
+                  </label>
+                  <div className="relative mt-1">
+                    <input
+                      id="recover-bootstrap-code"
+                      type={showRecoveryBootstrap ? 'text' : 'password'}
+                      autoComplete="off"
+                      required
+                      value={recoveryBootstrapCode}
+                      onChange={(e) => setRecoveryBootstrapCode(e.target.value)}
+                      placeholder="Enter TEACHER_BOOTSTRAP_CODE"
+                      className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 pr-10 text-sm text-slate-900"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowRecoveryBootstrap((prev) => !prev)}
+                      aria-label={
+                        showRecoveryBootstrap ? 'Hide bootstrap code' : 'Show bootstrap code'
+                      }
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      {showRecoveryBootstrap ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-slate-600" aria-hidden="true" />
+                  Verified on the server with rate limiting. All existing students stay linked.
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => switchMode('login')}
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={submitting || !network.isOnline}
+                    className="flex-1 min-h-[44px] rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    {submitting ? 'Recovering...' : 'Recover Account'}
+                  </button>
+                </div>
+              </form>
+            ))}
+        </div>
       </div>
     </div>
   );

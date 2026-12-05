@@ -1,5 +1,13 @@
 import React from 'react';
-import { ArrowRight, Compass, HelpCircle, RefreshCcw, Users, Wifi, WifiOff } from 'lucide-react';
+import {
+  ArrowRight,
+  Compass,
+  HelpCircle,
+  RefreshCcw,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
 import { usePathweave } from '../../context/PathweaveContext';
 import { MIN_QUESTIONS_FOR_ADAPTIVE_EVAL } from '../../modules/adaptive/adaptiveEngine';
 import { pickLocalized } from '../../modules/i18n/translations';
@@ -89,7 +97,7 @@ export const TeacherDashboardView: React.FC = () => {
             <button
               type="button"
               onClick={() => setTeacherTab('materials')}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 whitespace-nowrap"
             >
               {messages.teacher.materialManagement}
             </button>
