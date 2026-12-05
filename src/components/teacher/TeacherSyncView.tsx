@@ -1,6 +1,17 @@
-import React from 'react';
-import { Download, FlaskConical, HardDrive, Info, RefreshCcw, Wifi, WifiOff } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Download,
+  FileUp,
+  FlaskConical,
+  HardDrive,
+  Info,
+  RefreshCcw,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
 import { usePathweave } from '../../context/PathweaveContext';
+import { formatShortFingerprint } from '../../modules/packets/packetCrypto';
+import { PacketFileModal } from '../packets/PacketFileModal';
 
 export const TeacherSyncView: React.FC = () => {
   const {
@@ -15,6 +26,8 @@ export const TeacherSyncView: React.FC = () => {
     exportPacketJson,
     openAuthModal,
   } = usePathweave();
+
+  const [packetModalOpen, setPacketModalOpen] = useState(false);
 
   const statusText =
     network.mode === 'offline_simulated'
@@ -187,12 +200,26 @@ export const TeacherSyncView: React.FC = () => {
         )}
       </section>
 
-      {/* Packet Export */}
+      {/* Packet Export & Verified Import */}
       <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-        <div className="border-b border-slate-200 px-5 py-4">
-          <h3 className="text-base font-semibold text-slate-900">
-            Offline Learning Packets Ready for Export ({learningPackets.length})
-          </h3>
+        <div className="border-b border-slate-200 px-5 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">
+              Offline Learning Packets ({learningPackets.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              SHA-256 verified <span className="font-mono">.pathweave.json</span> bundles with
+              linked quizzes &amp; adaptive questions
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPacketModalOpen(true)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 self-start sm:self-auto"
+          >
+            <FileUp className="h-3.5 w-3.5" aria-hidden="true" />
+            Import Packet File
+          </button>
         </div>
         <div className="divide-y divide-slate-100">
           {learningPackets.map((packet) => (
@@ -204,20 +231,31 @@ export const TeacherSyncView: React.FC = () => {
                 <div className="text-sm font-semibold text-slate-900">{packet.title}</div>
                 <div className="text-xs text-slate-500 tabular-nums">
                   {packet.lessonIds.length} lessons · {packet.totalSizeKB} KB · v{packet.version}
+                  {packet.contentSha256
+                    ? ` · SHA-256 ${formatShortFingerprint(packet.contentSha256)}`
+                    : ''}
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => exportPacketJson(packet)}
+                onClick={() => {
+                  void exportPacketJson(packet);
+                }}
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 self-start sm:self-auto"
               >
                 <Download className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
-                Export JSON Bundle
+                Export .pathweave.json
               </button>
             </div>
           ))}
         </div>
       </section>
+
+      <PacketFileModal
+        open={packetModalOpen}
+        onClose={() => setPacketModalOpen(false)}
+        initialMode="import"
+      />
     </div>
   );
 };

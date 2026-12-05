@@ -5,6 +5,7 @@ import {
   BookOpen,
   CheckCircle2,
   Download,
+  Package,
   Search,
   Trash2,
   WifiOff,
@@ -12,6 +13,7 @@ import {
 import { usePathweave } from '../../context/PathweaveContext';
 import { pickLocalized } from '../../modules/i18n/translations';
 import { SubjectId } from '../../types/domain';
+import { PacketFileModal } from '../packets/PacketFileModal';
 
 type LessonFilter = SubjectId | 'all' | 'offline';
 
@@ -35,6 +37,7 @@ export const StudentLessonsView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState<LessonFilter>(selectedSubjectFilter);
+  const [packetModalOpen, setPacketModalOpen] = useState(false);
 
   useEffect(() => {
     setFilterMode(selectedSubjectFilter);
@@ -299,36 +302,52 @@ export const StudentLessonsView: React.FC = () => {
           </p>
         </div>
 
-        {/* Filter Tabs */}
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1 self-start">
-          {(
-            [
-              { id: 'all', label: 'All Lessons' },
-              { id: 'offline', label: `Downloaded (${downloadedMaterials.length})` },
-              { id: 'math', label: 'Mathematics' },
-              { id: 'science', label: 'Science' },
-            ] as Array<{ id: LessonFilter; label: string }>
-          ).map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => {
-                setFilterMode(tab.id);
-                if (tab.id !== 'offline') {
-                  setSelectedSubjectFilter(tab.id);
-                }
-              }}
-              className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                effectiveFilter === tab.id
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
+        {/* Filter Tabs + Offline Packet Files */}
+        <div className="flex flex-wrap items-center gap-2 self-start">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-1">
+            {(
+              [
+                { id: 'all', label: 'All Lessons' },
+                { id: 'offline', label: `Downloaded (${downloadedMaterials.length})` },
+                { id: 'math', label: 'Mathematics' },
+                { id: 'science', label: 'Science' },
+              ] as Array<{ id: LessonFilter; label: string }>
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setFilterMode(tab.id);
+                  if (tab.id !== 'offline') {
+                    setSelectedSubjectFilter(tab.id);
+                  }
+                }}
+                className={`min-h-[36px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  effectiveFilter === tab.id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => setPacketModalOpen(true)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <Package className="h-3.5 w-3.5 text-teal-700" aria-hidden="true" />
+            Packet Files
+          </button>
         </div>
       </div>
+
+      <PacketFileModal
+        open={packetModalOpen}
+        onClose={() => setPacketModalOpen(false)}
+        initialMode="import"
+      />
 
       {/* Search */}
       <div className="relative max-w-md">

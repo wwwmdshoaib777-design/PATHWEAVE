@@ -303,11 +303,17 @@ export interface LearningPacket {
   title: string;
   subjectId: SubjectId;
   lessonIds: string[];
+  quizIds?: string[];
+  questionCount?: number;
   version: string;
   totalSizeKB: number;
   createdAt: string;
   status: 'staged_local' | 'cached_offline';
   origin: DataOrigin;
+  contentSha256?: string;
+  receivedVia?: 'file_import' | 'p2p_webrtc';
+  receivedAt?: string;
+  schemaVersion?: 'v1' | 'v2';
 }
 
 export interface SyncQueueItem {

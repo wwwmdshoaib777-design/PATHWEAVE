@@ -42,7 +42,14 @@ import {
   UpdateLocalLessonInput,
 } from '../modules/curriculum/lessonService';
 import { NetworkStatusState, useNetworkStatus } from '../modules/network/useNetworkStatus';
-import { packetService } from '../modules/packets/packetService';
+import {
+  ExportPacketFileResult,
+  ImportPacketOptions,
+  PacketImportPreview,
+  PacketImportResult,
+  PacketInspectionResult,
+  packetService,
+} from '../modules/packets/packetService';
 import { progressService } from '../modules/progress/progressService';
 import {
   ServiceWorkerStatus,
@@ -163,7 +170,12 @@ interface PathweaveContextValue {
   updateLocalQuestion: (questionId: string, input: QuestionMutationInput) => Promise<StoredQuizQuestion>;
   removeLocalQuestion: (questionId: string) => Promise<void>;
   createLearningPacket: (title: string, subjectId: SubjectId, lessonIds: string[]) => Promise<void>;
-  exportPacketJson: (packet: LearningPacket) => void;
+  exportPacketJson: (packet: LearningPacket) => Promise<ExportPacketFileResult>;
+  inspectPacketFile: (file: File) => Promise<PacketInspectionResult>;
+  importVerifiedPacket: (
+    preview: PacketImportPreview,
+    options?: ImportPacketOptions
+  ) => Promise<PacketImportResult>;
   resetLocalStorage: () => Promise<void>;
 }
 
@@ -1077,10 +1089,35 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   );
 
   const exportPacketJson = useCallback(
-    (packet: LearningPacket) => {
-      packetService.exportPacketManifestAsJson(packet, lessons);
+    async (packet: LearningPacket): Promise<ExportPacketFileResult> => {
+      return packetService.exportVerifiedPacketFile(packet, lessons, quizzes, allQuestions, {
+        senderLabel: profile.name,
+        includeAdaptiveQuestions: true,
+      });
     },
-    [lessons]
+    [allQuestions, lessons, profile.name, quizzes]
+  );
+
+  const inspectPacketFile = useCallback(async (file: File): Promise<PacketInspectionResult> => {
+    return packetService.inspectPacketFile(file);
+  }, []);
+
+  const importVerifiedPacket = useCallback(
+    async (
+      preview: PacketImportPreview,
+      options?: ImportPacketOptions
+    ): Promise<PacketImportResult> => {
+      const result = await packetService.importVerifiedPacket(preview, {
+        ...options,
+        actorRole: role,
+        actorName: profile.name,
+      });
+      if (result.imported) {
+        await refreshData(studentProfileId);
+      }
+      return result;
+    },
+    [profile.name, refreshData, role, studentProfileId]
   );
 
   const resetLocalStorage = useCallback(async () => {
@@ -1181,6 +1218,8 @@ export const PathweaveProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         removeLocalQuestion,
         createLearningPacket,
         exportPacketJson,
+        inspectPacketFile,
+        importVerifiedPacket,
         resetLocalStorage,
       }}
     >
